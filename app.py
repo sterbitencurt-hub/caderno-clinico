@@ -7,6 +7,8 @@ from supabase import create_client
 
 st.set_page_config(page_title="Caderno Clínico 3.0", layout="wide")
 
+MODELO_GEMINI = "gemini-3.5-flash-lite"
+
 # --- AUTENTICAÇÃO ---
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
@@ -80,6 +82,14 @@ def obter_url_foto(caminho):
     signed = supabase.storage.from_(BUCKET_FOTOS).create_signed_url(caminho, 3600)
     return signed.get("signedURL") or signed.get("signedUrl")
 
+def gerar_resposta_gemini(prompt):
+    try:
+        resp = client.models.generate_content(model=MODELO_GEMINI, contents=prompt)
+        return resp.text or ""
+    except Exception as e:
+        st.error(f"Erro ao consultar o Gemini: {e}")
+        return None
+
 dados = carregar_dados()
 
 # --- BARRA LATERAL ---
@@ -136,29 +146,30 @@ elif menu == "📥 Importar do Google Docs":
                 "identificacao", "admissao", "evolucoes", "exames", "prescricao", "procedimentos".
                 Texto: {texto_docs}
                 """
-                resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
-                limpo = resp.text.replace("```json", "").replace("```", "").strip()
-                try:
-                    estruturado = json.loads(limpo)
-                    novo_paciente = {
-                        "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
-                        "ano": ano,
-                        "rodizio": rodizio,
-                        "subrodizio": subrodizio,
-                        "identificacao": estruturado.get("identificacao", "Paciente Importado"),
-                        "admissao": estruturado.get("admissao", ""),
-                        "evolucao_livre": estruturado.get("evolucoes", ""),
-                        "exames": estruturado.get("exames", ""),
-                        "prescricao": estruturado.get("prescricao", ""),
-                        "procedimentos": estruturado.get("procedimentos", ""),
-                        "fotos": [],
-                        "sintese": ""
-                    }
-                    dados["pacientes"].append(novo_paciente)
-                    salvar_dados(dados)
-                    st.success("Caso importado e salvo no Supabase!")
-                except Exception as e:
-                    st.error(f"Não foi possível estruturar automaticamente: {e}")
+                texto_resp = gerar_resposta_gemini(prompt)
+                if texto_resp:
+                    limpo = texto_resp.replace("```json", "").replace("```", "").strip()
+                    try:
+                        estruturado = json.loads(limpo)
+                        novo_paciente = {
+                            "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
+                            "ano": ano,
+                            "rodizio": rodizio,
+                            "subrodizio": subrodizio,
+                            "identificacao": estruturado.get("identificacao", "Paciente Importado"),
+                            "admissao": estruturado.get("admissao", ""),
+                            "evolucao_livre": estruturado.get("evolucoes", ""),
+                            "exames": estruturado.get("exames", ""),
+                            "prescricao": estruturado.get("prescricao", ""),
+                            "procedimentos": estruturado.get("procedimentos", ""),
+                            "fotos": [],
+                            "sintese": ""
+                        }
+                        dados["pacientes"].append(novo_paciente)
+                        salvar_dados(dados)
+                        st.success("Caso importado e salvo no Supabase!")
+                    except Exception as e:
+                        st.error(f"Não foi possível estruturar automaticamente: {e}")
 
 # --- TELA 3: PACIENTES ---
 else:
@@ -239,8 +250,9 @@ else:
                     EXAMES: {paciente.get('exames', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
                     """
-                    resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt_exame)
-                    st.markdown(resp.text)
+                    res_exame = gerar_resposta_gemini(prompt_exame)
+                    if res_exame:
+                        st.markdown(res_exame)
             if st.button("Salvar Exames"):
                 salvar_dados(dados)
                 st.success("Exames salvos no Supabase!")
@@ -255,17 +267,18 @@ else:
                 with st.spinner("Analisando medicamentos..."):
                     prompt_presc = f"""
                     Para cada medicamento da prescrição abaixo, apresente de forma clara:
-                    1. Explicação sintética (para que serve)
-                    2. Mecanismo de ação
-                    3. Justificativa no caso clínico
-                    4. Principais cuidados e monitorização
+1. Explicação sintética (para que serve)
+2. Mecanismo de ação
+3. Justificativa no caso clínico
+4. Principais cuidados e monitorização
 
                     CASO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
                     PRESCRIÇÃO: {paciente.get('prescricao', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', '')[:10000]}
                     """
-                    resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt_presc)
-                    st.markdown(resp.text)
+                    res_presc = gerar_resposta_gemini(prompt_presc)
+                    if res_presc:
+                        st.markdown(res_presc)
             if st.button("Salvar Prescrição"):
                 salvar_dados(dados)
                 st.success("Prescrição salva no Supabase!")
@@ -304,11 +317,11 @@ else:
                 with st.spinner("Gerando síntese para estudo..."):
                     prompt_sintese = f"""
                     Elabore uma Síntese Clínica para estudo médico deste caso, contendo:
-                    - Resumo Executivo
-                    - Raciocínio Diagnóstico e Diagnósticos Diferenciais
-                    - Fisiopatologia e Correlação com Exames
-                    - Racional Terapêutico
-                    - Pontos-Chave para Estudo / Prova
+- Resumo Executivo
+- Raciocínio Diagnóstico e Diagnósticos Diferenciais
+- Fisiopatologia e Correlação com Exames
+- Racional Terapêutico
+- Pontos-Chave para Estudo / Prova
 
                     ADMISSÃO: {paciente.get('admissao', '')}
                     EVOLUÇÃO: {paciente.get('evolucao_livre', '')}
@@ -317,9 +330,10 @@ else:
                     PROCEDIMENTOS: {paciente.get('procedimentos', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', '')[:15000]}
                     """
-                    resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt_sintese)
-                    paciente["sintese"] = resp.text
-                    salvar_dados(dados)
+                    res_sintese = gerar_resposta_gemini(prompt_sintese)
+                    if res_sintese:
+                        paciente["sintese"] = res_sintese
+                        salvar_dados(dados)
 
             if paciente.get("sintese"):
                 st.markdown(paciente["sintese"])
