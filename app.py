@@ -17,7 +17,7 @@ if not st.session_state.autenticado:
     senha = st.text_input("Digite sua senha pessoal:", type="password")
     if st.button("Entrar"):
         # A senha real ficará guardada nos "Secrets" do Streamlit Cloud
-        if senha == st.secrets.get("SENHA_ACESSO", "1234"):
+        if senha == st.secrets.get("SENHA_ACESSO", "30150553"):
             st.session_state.autenticado = True
             st.rerun()
         else:
