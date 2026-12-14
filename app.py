@@ -132,6 +132,40 @@ st.markdown(
         color: var(--text-ink) !important;
     }
 
+    /* Botões grandes tipo quadrado/card na barra lateral */
+    [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
+    [data-testid="stSidebar"] .st-key-btn_card_erros button {
+        min-height: 5.2rem !important;
+        padding: 0.85rem 0.9rem !important;
+        border-radius: 12px !important;
+        font-size: 1.12rem !important;
+        font-weight: 600 !important;
+        line-height: 1.25 !important;
+        white-space: normal !important;
+        background-color: #FBF9F5 !important;
+        border: 1px solid #C8C0B0 !important;
+        box-shadow: 0 1px 2px rgba(31, 30, 28, 0.04) !important;
+    }
+
+    [data-testid="stSidebar"] .st-key-btn_card_pacientes button:hover,
+    [data-testid="stSidebar"] .st-key-btn_card_erros button:hover {
+        background-color: #EFEAE0 !important;
+        border-color: #3B3731 !important;
+    }
+
+    /* Rádios das subseções dentro de Registro de Pacientes */
+    [data-testid="stSidebar"] .st-key-secao_registro div[role="radiogroup"] label {
+        padding: 0.5rem 0.75rem !important;
+        border: 1px solid #D8D2C5 !important;
+        border-radius: 10px !important;
+        background: #FBF9F5 !important;
+        margin-bottom: 0.45rem !important;
+    }
+
+    [data-testid="stSidebar"] .st-key-secao_registro div[role="radiogroup"] label p {
+        font-size: 1.05rem !important;
+    }
+
     .modelo-prescricao-box {
         background-color: #FCFBF8;
         border: 1px solid var(--border-subtle);
@@ -293,15 +327,30 @@ def mesclar_estrutura(salva):
         for ano_k, rods_d in ESTRUTURA_PADRAO.items()
     }
     if isinstance(salva, dict):
+        # Se houver lista explícita de sub-rodízios excluídos, respeita a remoção
+        excluidos = salva.get("_excluidos", {})
         for ano_k, rods_d in salva.items():
+            if ano_k == "_excluidos":
+                continue
             estrutura.setdefault(ano_k, {})
             if isinstance(rods_d, dict):
                 for rod_k, subs_v in rods_d.items():
-                    estrutura[ano_k].setdefault(rod_k, [])
                     if isinstance(subs_v, list):
-                        for s in subs_v:
-                            if s and s not in estrutura[ano_k][rod_k]:
-                                estrutura[ano_k][rod_k].append(s)
+                        # Se o rodízio existe na estrutura salva, usa a lista salva (permitindo exclusão)
+                        lista_limpa = [s for s in subs_v if s]
+                        if not lista_limpa and rod_k in ESTRUTURA_PADRAO.get(ano_k, {}):
+                            lista_limpa = list(ESTRUTURA_PADRAO[ano_k][rod_k])
+                        estrutura[ano_k][rod_k] = lista_limpa
+                    else:
+                        estrutura[ano_k].setdefault(rod_k, [])
+        if isinstance(excluidos, dict):
+            for ano_k, rods_d in excluidos.items():
+                if isinstance(rods_d, dict):
+                    for rod_k, lista_ex in rods_d.items():
+                        if ano_k in estrutura and rod_k in estrutura[ano_k] and isinstance(lista_ex, list):
+                            estrutura[ano_k][rod_k] = [
+                                s for s in estrutura[ano_k][rod_k] if s not in lista_ex
+                            ]
     return estrutura
 
 def migrar_evolucoes(paciente):
@@ -1314,68 +1363,94 @@ def renderizar_prontuario_paciente(paciente, dados):
             if salvar_dados(dados):
                 st.success("Síntese CASO salva no Supabase.")
 
+
 dados = carregar_dados()
 estrutura = dados["estrutura_subrodizios"]
+st.session_state.setdefault("area_principal_ativa", "Registro de Pacientes")
 
 # --- BARRA LATERAL ---
 with st.sidebar:
     st.title("Caderno Clínico")
-    ano = st.selectbox("Ano do Internato", list(estrutura.keys()))
-    rodizio = st.selectbox("Rodízio", list(estrutura[ano].keys()))
 
-    opcoes_sub = list(estrutura[ano][rodizio]) + ["+ Adicionar sub-rodízio..."]
-    sub_escolha = st.selectbox("Sub-rodízio", opcoes_sub)
+    area_ativa = st.session_state["area_principal_ativa"]
 
-    if sub_escolha == "+ Adicionar sub-rodízio...":
-        novo_sub = st.text_input("Nome do novo sub-rodízio:", placeholder="Ex.: Coloproctologia")
-        if st.button("Salvar Sub-rodízio"):
-            nome_sub = novo_sub.strip()
-            if nome_sub:
-                if nome_sub not in estrutura[ano][rodizio]:
-                    estrutura[ano][rodizio].append(nome_sub)
-                    salvar_dados(dados)
-                st.session_state["subrodizio_ativo"] = nome_sub
-                st.rerun()
-            else:
-                st.warning("Digite o nome do sub-rodízio.")
-        subrodizio = st.session_state.get("subrodizio_ativo")
-        if subrodizio not in estrutura[ano][rodizio]:
-            subrodizio = estrutura[ano][rodizio][0] if estrutura[ano][rodizio] else "Geral"
-    else:
-        subrodizio = sub_escolha
-        st.session_state["subrodizio_ativo"] = subrodizio
+    # Dois quadrados grandes lado a lado substituindo a aba de navegação
+    c_card1, c_card2 = st.columns(2)
+    with c_card1:
+        label_pac = "● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes"
+        if st.button(label_pac, key="btn_card_pacientes", use_container_width=True):
+            st.session_state["area_principal_ativa"] = "Registro de Pacientes"
+            st.rerun()
+    with c_card2:
+        label_err = "● Caderno de Erros" if area_ativa == "Caderno de Erros" else "Caderno de Erros"
+        if st.button(label_err, key="btn_card_erros", use_container_width=True):
+            st.session_state["area_principal_ativa"] = "Caderno de Erros"
+            st.rerun()
 
-    st.divider()
-    st.markdown(
-        """
-        <style>
-        div[data-testid="stRadio"] > label {
-            font-size: 1.12rem !important;
-            font-weight: 600 !important;
-        }
-        div[data-testid="stRadio"] div[role="radiogroup"] label {
-            padding: 0.55rem 0.75rem !important;
-            border: 1px solid #D8D2C5 !important;
-            border-radius: 10px !important;
-            background: #FBF9F5 !important;
-            margin-bottom: 0.45rem !important;
-        }
-        div[data-testid="stRadio"] div[role="radiogroup"] label p {
-            font-size: 1.08rem !important;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True
-    )
-    st.markdown("### Navegação")
-    area_principal = st.radio(
-        "Área principal",
-        ["Registro de Pacientes", "Caderno de Erros"],
-        label_visibility="collapsed",
-        key="area_principal"
-    )
+    if area_ativa == "Registro de Pacientes":
+        st.divider()
+        ano = st.selectbox("Ano do Internato", list(estrutura.keys()))
+        rodizio = st.selectbox("Rodízio", list(estrutura[ano].keys()))
 
-    if area_principal == "Registro de Pacientes":
+        lista_subs = estrutura[ano][rodizio]
+        opcoes_sub = list(lista_subs) + ["+ Adicionar sub-rodízio..."]
+        sub_escolha = st.selectbox("Sub-rodízio", opcoes_sub)
+
+        if sub_escolha == "+ Adicionar sub-rodízio...":
+            novo_sub = st.text_input("Nome do novo sub-rodízio:", placeholder="Ex.: Coloproctologia")
+            if st.button("Salvar Sub-rodízio"):
+                nome_sub = novo_sub.strip()
+                if nome_sub:
+                    if nome_sub not in estrutura[ano][rodizio]:
+                        estrutura[ano][rodizio].append(nome_sub)
+                        excl_lista = estrutura.get("_excluidos", {}).get(ano, {}).get(rodizio, [])
+                        if nome_sub in excl_lista:
+                            excl_lista.remove(nome_sub)
+                        salvar_dados(dados)
+                    st.session_state["subrodizio_ativo"] = nome_sub
+                    st.rerun()
+                else:
+                    st.warning("Digite o nome do sub-rodízio.")
+            subrodizio = st.session_state.get("subrodizio_ativo")
+            if subrodizio not in estrutura[ano][rodizio]:
+                subrodizio = estrutura[ano][rodizio][0] if estrutura[ano][rodizio] else "Geral"
+        else:
+            subrodizio = sub_escolha
+            st.session_state["subrodizio_ativo"] = subrodizio
+
+            conf_sub_key = f"conf_del_sub_{ano}_{rodizio}_{subrodizio}"
+            qtd_pac_sub = sum(
+                1 for p in dados.get("pacientes", [])
+                if p.get("ano") == ano and p.get("rodizio") == rodizio and p.get("subrodizio") == subrodizio
+            )
+
+            if len(estrutura[ano][rodizio]) > 1:
+                if not st.session_state.get(conf_sub_key):
+                    if st.button("Excluir sub-rodízio", key=f"btn_del_sub_{ano}_{rodizio}_{subrodizio}"):
+                        st.session_state[conf_sub_key] = True
+                        st.rerun()
+                else:
+                    if qtd_pac_sub > 0:
+                        st.warning(f"Este sub-rodízio possui {qtd_pac_sub} paciente(s) vinculado(s).")
+                    c_s1, c_s2 = st.columns(2)
+                    with c_s1:
+                        if st.button("Confirmar", key=f"btn_conf_sub_{ano}_{rodizio}_{subrodizio}"):
+                            estrutura[ano][rodizio] = [s for s in estrutura[ano][rodizio] if s != subrodizio]
+                            excl_root = estrutura.setdefault("_excluidos", {})
+                            excl_ano = excl_root.setdefault(ano, {})
+                            excl_rod = excl_ano.setdefault(rodizio, [])
+                            if subrodizio not in excl_rod:
+                                excl_rod.append(subrodizio)
+                            st.session_state["subrodizio_ativo"] = estrutura[ano][rodizio][0]
+                            st.session_state[conf_sub_key] = False
+                            if salvar_dados(dados):
+                                st.rerun()
+                    with c_s2:
+                        if st.button("Cancelar", key=f"btn_canc_sub_{ano}_{rodizio}_{subrodizio}"):
+                            st.session_state[conf_sub_key] = False
+                            st.rerun()
+
+        st.divider()
         st.caption("Seções do registro")
         secao_registro = st.radio(
             "Seções do registro",
@@ -1385,6 +1460,9 @@ with st.sidebar:
         )
         menu = secao_registro
     else:
+        ano = list(estrutura.keys())[0]
+        rodizio = list(estrutura[ano].keys())[0]
+        subrodizio = estrutura[ano][rodizio][0] if estrutura[ano][rodizio] else "Geral"
         menu = "Caderno de Erros"
 
 # --- TELA: CADERNO DE ERROS ---
@@ -1464,7 +1542,6 @@ if menu == "Caderno de Erros":
     if not questoes_erro:
         st.info("Nenhuma questão cadastrada ainda.")
     else:
-        # Permite localizar e revisar questões por assunto.
         assuntos_disponiveis = sorted({
             (q.get("assunto") or "Sem assunto cadastrado").strip()
             for q in questoes_erro
@@ -1715,7 +1792,7 @@ else:
                 if salvar_dados(dados):
                     st.rerun()
 
-       # Seleção do paciente
+    # Seleção do paciente
     st.session_state.setdefault("paciente_selecionado_id", None)
 
     if not pacientes_filtrados:
