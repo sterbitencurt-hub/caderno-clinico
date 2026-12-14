@@ -132,7 +132,6 @@ st.markdown(
         color: var(--text-ink) !important;
     }
 
-    /* Botões grandes tipo quadrado/card na barra lateral */
     [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
     [data-testid="stSidebar"] .st-key-btn_card_erros button {
         min-height: 5.2rem !important;
@@ -153,7 +152,6 @@ st.markdown(
         border-color: #3B3731 !important;
     }
 
-    /* Rádios das subseções dentro de Registro de Pacientes */
     [data-testid="stSidebar"] .st-key-secao_registro div[role="radiogroup"] label {
         padding: 0.5rem 0.75rem !important;
         border: 1px solid #D8D2C5 !important;
@@ -229,6 +227,7 @@ def estrutura_vazia():
         "pacientes": [],
         "referencias_texto": "",
         "caderno_erros": [],
+        "registro_provas": [],
         "estrutura_subrodizios": mesclar_estrutura(None)
     }
 
@@ -327,7 +326,6 @@ def mesclar_estrutura(salva):
         for ano_k, rods_d in ESTRUTURA_PADRAO.items()
     }
     if isinstance(salva, dict):
-        # Se houver lista explícita de sub-rodízios excluídos, respeita a remoção
         excluidos = salva.get("_excluidos", {})
         for ano_k, rods_d in salva.items():
             if ano_k == "_excluidos":
@@ -336,7 +334,6 @@ def mesclar_estrutura(salva):
             if isinstance(rods_d, dict):
                 for rod_k, subs_v in rods_d.items():
                     if isinstance(subs_v, list):
-                        # Se o rodízio existe na estrutura salva, usa a lista salva (permitindo exclusão)
                         lista_limpa = [s for s in subs_v if s]
                         if not lista_limpa and rod_k in ESTRUTURA_PADRAO.get(ano_k, {}):
                             lista_limpa = list(ESTRUTURA_PADRAO[ano_k][rod_k])
@@ -500,6 +497,7 @@ def normalizar_dados(dados):
     dados.setdefault("pacientes", [])
     dados.setdefault("referencias_texto", "")
     dados.setdefault("caderno_erros", [])
+    dados.setdefault("registro_provas", [])
     dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
     for p in dados["pacientes"]:
         p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
@@ -1374,7 +1372,6 @@ with st.sidebar:
 
     area_ativa = st.session_state["area_principal_ativa"]
 
-    # Dois quadrados grandes lado a lado substituindo a aba de navegação
     c_card1, c_card2 = st.columns(2)
     with c_card1:
         label_pac = "● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes"
@@ -1468,7 +1465,96 @@ with st.sidebar:
 # --- TELA: CADERNO DE ERROS ---
 if menu == "Caderno de Erros":
     st.header("Caderno de Erros")
-    st.caption("Registre questões que você errou. O próprio sistema gera a revisão com IA, usando as referências que você fornecer; você só precisa clicar em ‘Gerar revisão’ quando quiser revisar a questão.")
+    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões embasadas nos PDFs e referências enviadas.")
+
+    # --- REGISTRO DE PROVAS / SIMULADOS ---
+    with st.expander("Registrar prova / simulado feito", expanded=False):
+        col_p1, col_p2 = st.columns([2.2, 1.3])
+        with col_p1:
+            nome_prova_reg = st.text_input(
+                "Nome / identificação da prova ou simulado",
+                placeholder="Ex.: Simulado Geral #04 · USP-RP 2025",
+                key="reg_prova_nome"
+            )
+        with col_p2:
+            data_prova_reg = st.date_input(
+                "Data em que fez a prova",
+                value=date.today(),
+                key="reg_prova_data"
+            )
+
+        col_n1, col_n2 = st.columns(2)
+        with col_n1:
+            qtd_acertos = st.number_input("Questões certas", min_value=0, step=1, value=0, key="reg_prova_acertos")
+        with col_n2:
+            qtd_erros = st.number_input("Questões erradas", min_value=0, step=1, value=0, key="reg_prova_erros")
+
+        total_questoes = int(qtd_acertos) + int(qtd_erros)
+        aproveitamento = (int(qtd_acertos) / total_questoes * 100) if total_questoes > 0 else 0.0
+        st.caption(f"Total de questões: {total_questoes} · Aproveitamento: {aproveitamento:.1f}%")
+
+        if st.button("Salvar resultado da prova", type="primary", key="btn_salvar_prova_reg"):
+            if not nome_prova_reg.strip():
+                st.warning("Informe o nome da prova ou simulado.")
+            elif total_questoes == 0:
+                st.warning("Informe ao menos 1 acerto ou 1 erro.")
+            else:
+                novo_reg_prova = {
+                    "id": f"prova_{datetime.utcnow().timestamp()}".replace(".", "_"),
+                    "prova": nome_prova_reg.strip(),
+                    "data": data_prova_reg.isoformat(),
+                    "acertos": int(qtd_acertos),
+                    "erros": int(qtd_erros),
+                    "total": total_questoes,
+                    "aproveitamento": round(aproveitamento, 1)
+                }
+                dados.setdefault("registro_provas", []).insert(0, novo_reg_prova)
+                if salvar_dados(dados):
+                    st.success("Prova registrada.")
+                    st.rerun()
+
+    provas_registradas = dados.get("registro_provas", [])
+    if provas_registradas:
+        with st.expander(f"Provas / simulados registrados ({len(provas_registradas)})", expanded=False):
+            total_geral_acertos = sum(int(p.get("acertos", 0)) for p in provas_registradas)
+            total_geral_erros = sum(int(p.get("erros", 0)) for p in provas_registradas)
+            total_geral_q = total_geral_acertos + total_geral_erros
+            aprov_geral = (total_geral_acertos / total_geral_q * 100) if total_geral_q > 0 else 0.0
+
+            m_p1, m_p2, m_p3, m_p4 = st.columns(4)
+            m_p1.metric("Provas feitas", len(provas_registradas))
+            m_p2.metric("Total de acertos", total_geral_acertos)
+            m_p3.metric("Total de erros", total_geral_erros)
+            m_p4.metric("Aproveitamento geral", f"{aprov_geral:.1f}%")
+
+            for pr in provas_registradas:
+                dt_fmt = normalizar_data_iso(pr.get("data"))
+                try:
+                    dt_br = datetime.strptime(dt_fmt, "%Y-%m-%d").strftime("%d/%m/%Y")
+                except ValueError:
+                    dt_br = dt_fmt
+                tot_p = int(pr.get("total", int(pr.get("acertos", 0)) + int(pr.get("erros", 0))))
+                ap_p = pr.get("aproveitamento")
+                if ap_p is None:
+                    ap_p = (int(pr.get("acertos", 0)) / tot_p * 100) if tot_p > 0 else 0.0
+
+                with st.container(border=True):
+                    c_pr1, c_pr2 = st.columns([5, 1])
+                    with c_pr1:
+                        st.markdown(f"**{pr.get('prova', 'Prova sem nome')}** · *Feita em {dt_br}*")
+                        st.caption(
+                            f"Certas: {int(pr.get('acertos', 0))} · "
+                            f"Erradas: {int(pr.get('erros', 0))} · "
+                            f"Total: {tot_p} · "
+                            f"Aproveitamento: {float(ap_p):.1f}%"
+                        )
+                    with c_pr2:
+                        if st.button("Excluir", key=f"del_prova_{pr['id']}"):
+                            dados["registro_provas"] = [
+                                item for item in dados["registro_provas"] if item.get("id") != pr["id"]
+                            ]
+                            if salvar_dados(dados):
+                                st.rerun()
 
     with st.expander("Adicionar questão errada", expanded=not bool(dados.get("caderno_erros"))):
         prova = st.text_input("Prova / instituição / ano (opcional)", key="erro_prova")
@@ -1542,30 +1628,66 @@ if menu == "Caderno de Erros":
     if not questoes_erro:
         st.info("Nenhuma questão cadastrada ainda.")
     else:
-        assuntos_disponiveis = sorted({
-            (q.get("assunto") or "Sem assunto cadastrado").strip()
-            for q in questoes_erro
-        }, key=str.casefold)
-        filtro_assunto = st.selectbox(
-            "Organizar questões por assunto",
-            ["Todos os assuntos"] + assuntos_disponiveis,
-            key="filtro_assunto_caderno_erros"
-        )
-        questoes_exibidas = questoes_erro if filtro_assunto == "Todos os assuntos" else [
-            q for q in questoes_erro
-            if (q.get("assunto") or "Sem assunto cadastrado").strip() == filtro_assunto
-        ]
-        st.caption(f"{len(questoes_exibidas)} questão(ões) neste filtro.")
+        col_org1, col_org2 = st.columns([1.3, 2.2])
+        with col_org1:
+            modo_divisao = st.radio(
+                "Dividir caderno por:",
+                ["Assunto", "Prova"],
+                horizontal=True,
+                key="modo_divisao_caderno_erros"
+            )
+
+        if modo_divisao == "Assunto":
+            opcoes_filtro = sorted({
+                (q.get("assunto") or "Sem assunto cadastrado").strip()
+                for q in questoes_erro
+            }, key=str.casefold)
+            with col_org2:
+                filtro_val = st.selectbox(
+                    "Filtrar por assunto",
+                    ["Todos os assuntos"] + opcoes_filtro,
+                    key="filtro_assunto_caderno_erros"
+                )
+            questoes_exibidas = questoes_erro if filtro_val == "Todos os assuntos" else [
+                q for q in questoes_erro
+                if (q.get("assunto") or "Sem assunto cadastrado").strip() == filtro_val
+            ]
+        else:
+            opcoes_filtro = sorted({
+                (q.get("prova") or "Sem prova informada").strip()
+                for q in questoes_erro
+            }, key=str.casefold)
+            with col_org2:
+                filtro_val = st.selectbox(
+                    "Filtrar por prova",
+                    ["Todas as provas"] + opcoes_filtro,
+                    key="filtro_prova_caderno_erros"
+                )
+            questoes_exibidas = questoes_erro if filtro_val == "Todas as provas" else [
+                q for q in questoes_erro
+                if (q.get("prova") or "Sem prova informada").strip() == filtro_val
+            ]
+
+        st.caption(f"{len(questoes_exibidas)} questão(ões) exibida(s).")
 
         for questao in questoes_exibidas:
-            titulo_partes = [
-                questao.get("assunto") or "Questão sem assunto",
-                questao.get("especialidade") or ""
-            ]
+            if modo_divisao == "Assunto":
+                titulo_partes = [
+                    questao.get("assunto") or "Questão sem assunto",
+                    questao.get("prova") or "",
+                    questao.get("especialidade") or ""
+                ]
+            else:
+                titulo_partes = [
+                    questao.get("prova") or "Prova não informada",
+                    questao.get("assunto") or "Sem assunto",
+                    questao.get("especialidade") or ""
+                ]
             titulo = " · ".join(p for p in titulo_partes if p)
+
             with st.expander(titulo, expanded=False):
                 if questao.get("prova"):
-                    st.caption(questao["prova"])
+                    st.caption(f"Prova: {questao['prova']}")
                 st.markdown("**Enunciado**")
                 st.write(questao.get("enunciado", ""))
                 st.markdown("**Alternativas**")
@@ -1583,16 +1705,16 @@ if menu == "Caderno de Erros":
                     refs_gerais = (dados.get("referencias_texto") or "").strip()
                     prompt_revisao = f"""
 Você é um professor de medicina ajudando uma estudante a revisar uma questão de prova de residência.
-Faça uma revisão MUITO curta, objetiva e específica desta questão.
+Faça uma revisão curta, direta e específica, porém com explicação clínica/fisiopatológica bem embasada para cada alternativa (evitando frases genéricas ou superficiais).
 
 REGRAS OBRIGATÓRIAS:
-- Explique brevemente por que a alternativa correta está correta.
-- Explique, separadamente e de forma sucinta, por que CADA uma das demais alternativas está errada.
-- Não acrescente dicas, macetes, pérolas, conclusão, resumo adicional ou seção "para guardar para a prova".
+- Explique de forma objetiva e fundamentada por que a alternativa correta está correta (mecanismo, conduta, critério diagnóstico ou fisiopatologia conforme o material).
+- Explique, separadamente e com fundamento clínico/fisiopatológico concreto (em 1 a 3 frases curtas por letra), por que CADA uma das demais alternativas está errada ou o que ela pressupõe indevidamente.
+- Não acrescente dicas, macetes, pérolas, conclusão geral, resumo extra ou seção "para guardar para a prova".
 - Não invente justificativas nem atribua informações às referências sem suporte.
-- Priorize o material fornecido para esta questão. Se ele não sustentar a explicação de alguma alternativa, diga isso claramente.
+- Priorize o material fornecido para esta questão (PDFs anexados e referências informadas). Se o material não sustentar o motivo de alguma alternativa específica, aponte isso claramente sem inventar.
 - Se a resposta correta não estiver identificada ou houver ambiguidade, sinalize antes de presumir.
-- Use linguagem médica clara e direta.
+- Use linguagem médica clara e precisa.
 
 PROVA: {questao.get('prova', '')}
 ESPECIALIDADE: {questao.get('especialidade', '')}
@@ -1616,13 +1738,13 @@ BASE GERAL DE REFERÊNCIAS DO CADERNO (complementar):
 {refs_gerais[:8000] if refs_gerais else 'Nenhuma referência geral cadastrada.'}
 
 FORMATO DA RESPOSTA:
-**Alternativa correta — [letra]:** justificativa curta.
+**Alternativa correta — [letra]:** justificativa embasada e direta.
 
 **Demais alternativas:**
-- **[letra]:** motivo sucinto de estar incorreta.
+- **[letra]:** explicação embasada do porquê está incorreta no caso/tema.
 - Repetir para todas as alternativas incorretas.
 """
-                    with st.spinner("Gerando revisão com base nas referências..."):
+                    with st.spinner("Gerando revisão embasada com base nas referências..."):
                         revisao = gerar_resposta_gemini(prompt_revisao)
                     if revisao:
                         questao["revisao"] = revisao.strip()
