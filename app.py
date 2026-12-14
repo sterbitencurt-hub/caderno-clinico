@@ -1346,15 +1346,51 @@ with st.sidebar:
         st.session_state["subrodizio_ativo"] = subrodizio
 
     st.divider()
-    menu = st.radio(
-        "Navegação",
-        ["Meus Pacientes", "Caderno de Erros", "Minhas Referências (PDF/Links)", "Importar do Google Docs"]
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stRadio"] > label {
+            font-size: 1.12rem !important;
+            font-weight: 600 !important;
+        }
+        div[data-testid="stRadio"] div[role="radiogroup"] label {
+            padding: 0.55rem 0.75rem !important;
+            border: 1px solid #D8D2C5 !important;
+            border-radius: 10px !important;
+            background: #FBF9F5 !important;
+            margin-bottom: 0.45rem !important;
+        }
+        div[data-testid="stRadio"] div[role="radiogroup"] label p {
+            font-size: 1.08rem !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True
     )
+    st.markdown("### Navegação")
+    area_principal = st.radio(
+        "Área principal",
+        ["Registro de Pacientes", "Caderno de Erros"],
+        label_visibility="collapsed",
+        key="area_principal"
+    )
+
+    if area_principal == "Registro de Pacientes":
+        st.caption("Seções do registro")
+        secao_registro = st.radio(
+            "Seções do registro",
+            ["Meus Pacientes", "Minhas Referências (PDF/Links)", "Importar do Google Docs"],
+            label_visibility="collapsed",
+            key="secao_registro"
+        )
+        menu = secao_registro
+    else:
+        menu = "Caderno de Erros"
 
 # --- TELA: CADERNO DE ERROS ---
 if menu == "Caderno de Erros":
     st.header("Caderno de Erros")
-    st.caption("Registre questões que você errou e gere uma revisão curta, baseada nas referências que fornecer.")
+    st.caption("Registre questões que você errou. O próprio sistema gera a revisão com IA, usando as referências que você fornecer; você só precisa clicar em ‘Gerar revisão’ quando quiser revisar a questão.")
 
     with st.expander("Adicionar questão errada", expanded=not bool(dados.get("caderno_erros"))):
         prova = st.text_input("Prova / instituição / ano (opcional)", key="erro_prova")
@@ -1428,7 +1464,23 @@ if menu == "Caderno de Erros":
     if not questoes_erro:
         st.info("Nenhuma questão cadastrada ainda.")
     else:
-        for questao in questoes_erro:
+        # Permite localizar e revisar questões por assunto.
+        assuntos_disponiveis = sorted({
+            (q.get("assunto") or "Sem assunto cadastrado").strip()
+            for q in questoes_erro
+        }, key=str.casefold)
+        filtro_assunto = st.selectbox(
+            "Organizar questões por assunto",
+            ["Todos os assuntos"] + assuntos_disponiveis,
+            key="filtro_assunto_caderno_erros"
+        )
+        questoes_exibidas = questoes_erro if filtro_assunto == "Todos os assuntos" else [
+            q for q in questoes_erro
+            if (q.get("assunto") or "Sem assunto cadastrado").strip() == filtro_assunto
+        ]
+        st.caption(f"{len(questoes_exibidas)} questão(ões) neste filtro.")
+
+        for questao in questoes_exibidas:
             titulo_partes = [
                 questao.get("assunto") or "Questão sem assunto",
                 questao.get("especialidade") or ""
