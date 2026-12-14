@@ -158,7 +158,6 @@ def mesclar_estrutura(salva):
     return estrutura
 
 def migrar_evolucoes(paciente):
-    """Garante lista estruturada de evoluções [{"id", "data_hora", "texto"}] a partir de evolucao_livre."""
     if isinstance(paciente.get("evolucoes_lista"), list) and paciente["evolucoes_lista"]:
         return paciente["evolucoes_lista"]
     raw = (paciente.get("evolucao_livre") or "").strip()
@@ -188,6 +187,68 @@ def sincronizar_texto_evolucoes(paciente):
             partes.append(f"[{dt_h}] {txt}" if dt_h else txt)
     paciente["evolucao_livre"] = "\n\n".join(partes)
 
+def extrair_data_do_texto(texto, data_padrao):
+    """Tenta extrair uma data no formato dd/mm/aaaa, dd/mm/aa, aaaa-mm-dd ou dd/mm do texto."""
+    if not texto:
+        return data_padrao
+    m_full = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", texto)
+    if m_full:
+        d, m, y = int(m_full.group(1)), int(m_full.group(2)), int(m_full.group(3))
+        try:
+            return date(y, m, d)
+        except ValueError:
+            pass
+
+    m_short_y = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{2})\b", texto)
+    if m_short_y:
+        d, m, y = int(m_short_y.group(1)), int(m_short_y.group(2)), 2000 + int(m_short_y.group(3))
+        try:
+            return date(y, m, d)
+        except ValueError:
+            pass
+
+    m_iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", texto)
+    if m_iso:
+        y, m, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        try:
+            return date(y, m, d)
+        except ValueError:
+            pass
+
+    m_dm = re.search(r"\b(\d{1,2})/(\d{1,2})\b", texto)
+    if m_dm:
+        d, m = int(m_dm.group(1)), int(m_dm.group(2))
+        try:
+            return date(data_padrao.year, m, d)
+        except ValueError:
+            pass
+
+    return data_padrao
+
+def combinar_prescricao_para_analise(paciente):
+    blocos = []
+    if (paciente.get("presc_dieta") or "").strip():
+        blocos.append(f"DIETA:\n{paciente['presc_dieta'].strip()}")
+    if (paciente.get("presc_hidratacao_acessos") or "").strip():
+        blocos.append(f"HIDRATAÇÃO E ACESSOS (BH, DIURESE E DEJEÇÕES):\n{paciente['presc_hidratacao_acessos'].strip()}")
+    if (paciente.get("presc_medicamentos") or "").strip():
+        blocos.append(f"MEDICAMENTOS (CONTÍNUOS, SINTOMÁTICOS, ANTIMICROBIANOS):\n{paciente['presc_medicamentos'].strip()}")
+    if (paciente.get("presc_profilaxias") or "").strip():
+        blocos.append(f"PROFILAXIAS:\n{paciente['presc_profilaxias'].strip()}")
+    if not blocos and (paciente.get("prescricao") or "").strip():
+        blocos.append(paciente["prescricao"].strip())
+    return "\n\n".join(blocos)
+
+def combinar_exames_para_analise(paciente):
+    partes = []
+    if (paciente.get("exames_gasometrias") or "").strip():
+        partes.append(f"GASOMETRIAS:\n{paciente['exames_gasometrias'].strip()}")
+    if (paciente.get("exames_laboratoriais") or "").strip():
+        partes.append(f"EXAMES LABORATORIAIS:\n{paciente['exames_laboratoriais'].strip()}")
+    if (paciente.get("exames") or "").strip():
+        partes.append(f"OUTROS EXAMES / INTERCONSULTAS:\n{paciente['exames'].strip()}")
+    return "\n\n".join(partes)
+
 def carregar_dados():
     resp = supabase.table("caderno_estado").select("dados").eq("id", "principal").execute()
     if resp.data and resp.data[0].get("dados"):
@@ -203,8 +264,15 @@ def carregar_dados():
             p.setdefault("fotos", [])
             p.setdefault("sintese", "")
             p.setdefault("interpretacao_caso", "")
+            p.setdefault("resumo_soap", "")
             p.setdefault("resumo_evolucoes", "")
             p.setdefault("exames_serie", [])
+            p.setdefault("exames_gasometrias", "")
+            p.setdefault("exames_laboratoriais", "")
+            p.setdefault("presc_dieta", "")
+            p.setdefault("presc_hidratacao_acessos", "")
+            p.setdefault("presc_medicamentos", "")
+            p.setdefault("presc_profilaxias", "")
             p["evolucoes_lista"] = migrar_evolucoes(p)
             sincronizar_texto_evolucoes(p)
         return dados
@@ -246,21 +314,23 @@ def gerar_resposta_gemini(prompt):
         st.error(f"Erro ao consultar o Gemini: {e}")
         return None
 
-def renderizar_bloco_organizado(titulo, texto):
-    with st.container(border=True):
-        st.markdown(f"**{titulo}**")
-        if texto and texto.strip():
-            for linha in texto.strip().splitlines():
-                linha_limpa = linha.strip()
-                if not linha_limpa:
-                    continue
-                if ":" in linha_limpa and not linha_limpa.startswith(("•", "-", "*")):
-                    chave, resto = linha_limpa.split(":", 1)
-                    st.markdown(f"- **{chave.strip()}:** {resto.strip()}")
-                else:
-                    st.markdown(linha_limpa)
-        else:
-            st.caption("Sem informações registradas ainda.")
+def atualizar_resumo_soap(paciente, referencias_texto):
+    prompt_soap = f"""
+    Elabore um resumo clínico conciso, claro e organizado no formato **SOAP** (Subjetivo, Objetivo, Avaliação, Plano) para o paciente abaixo, incorporando a admissão e as evoluções mais recentes.
+    Utilize as referências científicas fornecidas quando relevante para embasar Avaliação e Plano.
+
+    IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
+    ADMISSÃO: {paciente.get('admissao', '')}
+    EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
+    EXAMES / GASOMETRIAS: {combinar_exames_para_analise(paciente)}
+    PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
+    REFERÊNCIAS: {referencias_texto[:12000]}
+    """
+    res = gerar_resposta_gemini(prompt_soap)
+    if res:
+        paciente["resumo_soap"] = res.strip()
+        return True
+    return False
 
 def normalizar_data_iso(valor_data):
     if not valor_data:
@@ -379,12 +449,19 @@ elif menu == "📥 Importar do Google Docs":
                             "identificacao": extrair_identificacao_limpa(estruturado.get("identificacao", "Paciente Importado")),
                             "admissao": formatar_campo_clinico(estruturado.get("admissao", "")),
                             "evolucao_livre": formatar_campo_clinico(estruturado.get("evolucoes", "")),
-                            "exames": formatar_campo_clinico(estruturado.get("exames", "")),
-                            "prescricao": formatar_campo_clinico(estruturado.get("prescricao", "")),
+                            "exames": "",
+                            "exames_gasometrias": "",
+                            "exames_laboratoriais": formatar_campo_clinico(estruturado.get("exames", "")),
+                            "prescricao": "",
+                            "presc_dieta": "",
+                            "presc_hidratacao_acessos": "",
+                            "presc_medicamentos": formatar_campo_clinico(estruturado.get("prescricao", "")),
+                            "presc_profilaxias": "",
                             "procedimentos": formatar_campo_clinico(estruturado.get("procedimentos", "")),
                             "fotos": [],
                             "sintese": "",
                             "interpretacao_caso": "",
+                            "resumo_soap": "",
                             "resumo_evolucoes": "",
                             "exames_serie": []
                         }
@@ -419,11 +496,18 @@ else:
                     "evolucao_livre": "",
                     "evolucoes_lista": [],
                     "exames": "",
+                    "exames_gasometrias": "",
+                    "exames_laboratoriais": "",
                     "prescricao": "",
+                    "presc_dieta": "",
+                    "presc_hidratacao_acessos": "",
+                    "presc_medicamentos": "",
+                    "presc_profilaxias": "",
                     "procedimentos": "",
                     "fotos": [],
                     "sintese": "",
                     "interpretacao_caso": "",
+                    "resumo_soap": "",
                     "resumo_evolucoes": "",
                     "exames_serie": []
                 })
@@ -438,8 +522,15 @@ else:
         paciente = next(p for p in pacientes_filtrados if p["identificacao"] == selecionado_nome)
         paciente.setdefault("fotos", [])
         paciente.setdefault("interpretacao_caso", "")
+        paciente.setdefault("resumo_soap", "")
         paciente.setdefault("resumo_evolucoes", "")
         paciente.setdefault("exames_serie", [])
+        paciente.setdefault("exames_gasometrias", "")
+        paciente.setdefault("exames_laboratoriais", "")
+        paciente.setdefault("presc_dieta", "")
+        paciente.setdefault("presc_hidratacao_acessos", "")
+        paciente.setdefault("presc_medicamentos", "")
+        paciente.setdefault("presc_profilaxias", "")
         paciente["evolucoes_lista"] = migrar_evolucoes(paciente)
         sincronizar_texto_evolucoes(paciente)
 
@@ -462,12 +553,42 @@ else:
                     st.session_state[confirm_key] = False
                     st.rerun()
 
-        renderizar_bloco_organizado("📌 Resumo da Admissão", paciente.get("admissao", ""))
+        with st.expander("✏️ Alterar Nome / Identificação do Paciente"):
+            novo_nome_pac = st.text_input(
+                "Nova identificação do paciente:",
+                value=paciente["identificacao"],
+                key=f"edit_nome_pac_{paciente['id']}"
+            )
+            if st.button("Salvar Novo Nome", key=f"btn_save_nome_{paciente['id']}"):
+                if novo_nome_pac.strip():
+                    paciente["identificacao"] = novo_nome_pac.strip()
+                    salvar_dados(dados)
+                    st.success("Identificação atualizada!")
+                    st.rerun()
+                else:
+                    st.warning("O nome não pode ficar em branco.")
+
+        # Resumo SOAP no topo da página do paciente
+        with st.container(border=True):
+            c_soap_tit, c_soap_btn = st.columns([4, 1.3])
+            with c_soap_tit:
+                st.markdown("### 📋 Resumo Clínico (SOAP)")
+            with c_soap_btn:
+                if st.button("🔄 Atualizar SOAP", key=f"btn_upd_soap_{paciente['id']}"):
+                    with st.spinner("Atualizando resumo SOAP..."):
+                        if atualizar_resumo_soap(paciente, dados.get("referencias_texto", "")):
+                            salvar_dados(dados)
+                            st.rerun()
+
+            if paciente.get("resumo_soap"):
+                st.markdown(paciente["resumo_soap"])
+            else:
+                st.caption("O resumo SOAP será gerado automaticamente assim que você adicionar uma evolução ou clicar em 'Atualizar SOAP'.")
 
         aba1, aba2, aba3, aba4, aba5, aba6 = st.tabs([
             "1. Admissão",
             "2. Evoluções",
-            "3. Exames, Gasometrias & Curva",
+            "3. Gasometrias, Exames & Curva",
             "4. Prescrições",
             "5. Procedimentos & Fotos",
             "6. Síntese para Estudo"
@@ -497,8 +618,8 @@ else:
                     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
                     ADMISSÃO: {paciente.get('admissao', '')}
                     EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
-                    EXAMES/GASOMETRIAS: {paciente.get('exames', '')}
-                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
+                    EXAMES/GASOMETRIAS: {combinar_exames_para_analise(paciente)}
+                    PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
                     REFERÊNCIAS DA USUÁRIA: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
                     """
                     res_caso = gerar_resposta_gemini(prompt_caso)
@@ -513,34 +634,85 @@ else:
             st.markdown("### ➕ Adicionar Nova Evolução")
             nova_evolucao = st.text_area(
                 "Escreva a nova evolução diária, conduta ou intercorrência:",
-                placeholder="Ex.: 14/12/2026 — Paciente lúcido, normotenso, sem novas queixas...",
+                placeholder="Ex.: 12/12/2026 — Paciente estável, aceitando dieta, sem febre...",
                 height=110,
                 key=f"nova_evo_{paciente['id']}"
             )
-            if st.button("➕ Adicionar Evolução", key=f"btn_add_evo_{paciente['id']}"):
+            col_dt1, col_dt2, col_dt3 = st.columns([1.4, 1.4, 2])
+            with col_dt1:
+                data_nova_evo = st.date_input(
+                    "Data da evolução",
+                    value=date.today(),
+                    key=f"data_nova_evo_{paciente['id']}"
+                )
+            with col_dt2:
+                hora_nova_evo = st.time_input(
+                    "Hora (opcional)",
+                    value=datetime.now().time().replace(second=0, microsecond=0),
+                    key=f"hora_nova_evo_{paciente['id']}"
+                )
+            with col_dt3:
+                puxar_data_auto = st.checkbox(
+                    "Puxar data automaticamente do texto (se houver)",
+                    value=True,
+                    key=f"puxar_dt_evo_{paciente['id']}"
+                )
+
+            if st.button("➕ Adicionar Evolução e Atualizar SOAP", key=f"btn_add_evo_{paciente['id']}"):
                 if nova_evolucao.strip():
-                    data_hora = datetime.now().strftime("%d/%m/%Y %H:%M")
+                    data_final = (
+                        extrair_data_do_texto(nova_evolucao, data_nova_evo)
+                        if puxar_data_auto
+                        else data_nova_evo
+                    )
+                    data_hora_str = f"{data_final.strftime('%d/%m/%Y')} {hora_nova_evo.strftime('%H:%M')}"
                     paciente["evolucoes_lista"].append({
                         "id": f"evo_{datetime.utcnow().timestamp()}".replace(".", "_"),
-                        "data_hora": data_hora,
+                        "data_hora": data_hora_str,
                         "texto": nova_evolucao.strip()
                     })
                     sincronizar_texto_evolucoes(paciente)
-                    salvar_dados(dados)
-                    st.success("Evolução adicionada!")
+                    with st.spinner("Salvando evolução e atualizando resumo SOAP..."):
+                        atualizar_resumo_soap(paciente, dados.get("referencias_texto", ""))
+                        salvar_dados(dados)
+                    st.success(f"Evolução salva ({data_hora_str}) e resumo SOAP atualizado!")
                     st.rerun()
                 else:
                     st.warning("Digite o texto da evolução antes de adicionar.")
 
             st.divider()
-            st.markdown("### 🕒 Evoluções Registradas (Editar ou Excluir)")
+            st.markdown("### 🕒 Evoluções Registradas (Editar Data/Texto ou Apagar)")
             if not paciente["evolucoes_lista"]:
                 st.info("Nenhuma evolução registrada ainda para este paciente.")
             else:
+                conf_all_key = f"conf_del_all_evo_{paciente['id']}"
+                if not st.session_state.get(conf_all_key):
+                    if st.button("🗑️ Apagar Todas as Evoluções", key=f"btn_del_all_evo_{paciente['id']}"):
+                        st.session_state[conf_all_key] = True
+                        st.rerun()
+                else:
+                    c_a1, c_a2 = st.columns([1.2, 1])
+                    with c_a1:
+                        if st.button("⚠️ Confirmar Apagar Todas", key=f"btn_conf_all_evo_{paciente['id']}", type="primary"):
+                            paciente["evolucoes_lista"] = []
+                            paciente["resumo_evolucoes"] = ""
+                            sincronizar_texto_evolucoes(paciente)
+                            st.session_state[conf_all_key] = False
+                            salvar_dados(dados)
+                            st.rerun()
+                    with c_a2:
+                        if st.button("Cancelar", key=f"btn_canc_all_evo_{paciente['id']}"):
+                            st.session_state[conf_all_key] = False
+                            st.rerun()
+
                 for idx, evo in enumerate(paciente["evolucoes_lista"]):
                     eid = evo.get("id", f"idx_{idx}")
                     with st.container(border=True):
-                        st.markdown(f"**{evo.get('data_hora', 'Registro')}**")
+                        dt_editada = st.text_input(
+                            "Data / Hora",
+                            value=evo.get("data_hora", ""),
+                            key=f"dt_evo_{paciente['id']}_{eid}"
+                        )
                         texto_editado = st.text_area(
                             "Texto da evolução",
                             value=evo.get("texto", ""),
@@ -550,19 +722,20 @@ else:
                         )
                         c_ed, c_ex = st.columns([1, 1])
                         with c_ed:
-                            if st.button("💾 Salvar Edição", key=f"btn_ed_evo_{paciente['id']}_{eid}"):
+                            if st.button("💾 Salvar Alterações", key=f"btn_ed_evo_{paciente['id']}_{eid}"):
                                 if texto_editado.strip():
+                                    paciente["evolucoes_lista"][idx]["data_hora"] = dt_editada.strip()
                                     paciente["evolucoes_lista"][idx]["texto"] = texto_editado.strip()
                                     sincronizar_texto_evolucoes(paciente)
                                     salvar_dados(dados)
                                     st.success("Evolução atualizada!")
                                     st.rerun()
                         with c_ex:
-                            if st.button("🗑️ Excluir Evolução", key=f"btn_del_evo_{paciente['id']}_{eid}"):
+                            if st.button("🗑️ Apagar Evolução", key=f"btn_del_evo_{paciente['id']}_{eid}"):
                                 paciente["evolucoes_lista"].pop(idx)
                                 sincronizar_texto_evolucoes(paciente)
                                 salvar_dados(dados)
-                                st.success("Evolução excluída!")
+                                st.success("Evolução apagada!")
                                 st.rerun()
 
             st.divider()
@@ -590,27 +763,61 @@ else:
                     st.markdown(paciente["resumo_evolucoes"])
 
         with aba3:
-            st.markdown("### 🧪 Exames, Gasometrias & Interconsultas")
+            st.markdown("### 🧪 Gasometrias e Exames Laboratoriais")
+            col_g1, col_g2 = st.columns(2)
+            with col_g1:
+                tipo_gaso = st.radio(
+                    "Tipo de gasometria:",
+                    ["Arterial", "Venosa"],
+                    horizontal=True,
+                    key=f"tipo_gaso_{paciente['id']}"
+                )
+                paciente["exames_gasometrias"] = st.text_area(
+                    "Gasometrias (registre identificando Arterial ou Venosa, data e valores):",
+                    value=paciente.get("exames_gasometrias", ""),
+                    height=160,
+                    placeholder="Ex.: 14/12 (Arterial): pH 7,38 | pCO2 42 | pO2 88 | HCO3 24,5 | BE -0,5 | Lactato 1,2",
+                    key=f"gaso_area_{paciente['id']}"
+                )
+                if st.button("➕ Inserir Cabeçalho da Gasometria Escolhida", key=f"btn_ins_gaso_{paciente['id']}"):
+                    hoje_fmt = date.today().strftime("%d/%m/%Y")
+                    prefixo = f"[{hoje_fmt} - Gasometria {tipo_gaso}]: "
+                    atual_g = (paciente.get("exames_gasometrias") or "").strip()
+                    paciente["exames_gasometrias"] = f"{atual_g}\n{prefixo}" if atual_g else prefixo
+                    salvar_dados(dados)
+                    st.rerun()
+
+            with col_g2:
+                st.markdown("**Exames Laboratoriais**")
+                paciente["exames_laboratoriais"] = st.text_area(
+                    "Hemograma, bioquímica, eletrólitos, função renal/hepática, PCR, culturas etc.:",
+                    value=paciente.get("exames_laboratoriais", ""),
+                    height=198,
+                    placeholder="Ex.: 14/12: Hb 10,2 | Leu 11.400 | Plaq 240.000 | Cr 1,1 | Ur 42 | PCR 68",
+                    key=f"lab_area_{paciente['id']}"
+                )
+
             paciente["exames"] = st.text_area(
-                "Registre exames laboratoriais, gasometrias (arterial/venosa), culturas, imagem e interconsultas:",
+                "Interconsultas, Imagem, Anatomopatológico e Observações Complementares:",
                 value=paciente.get("exames", ""),
-                height=170,
-                key=f"exames_{paciente['id']}"
+                height=110,
+                key=f"exames_outros_{paciente['id']}"
             )
+
             col_ex_b1, col_ex_b2 = st.columns(2)
             with col_ex_b1:
-                if st.button("💾 Salvar Exames e Gasometrias", key=f"btn_save_exames_{paciente['id']}"):
+                if st.button("💾 Salvar Gasometrias, Laboratório e Interconsultas", key=f"btn_save_exames_{paciente['id']}"):
                     salvar_dados(dados)
-                    st.success("Exames e gasometrias salvos no Supabase!")
+                    st.success("Registros de exames e gasometrias salvos no Supabase!")
             with col_ex_b2:
-                if st.button("🔍 Interpretar Exames & Gasometrias com Referências", key=f"btn_interp_exames_{paciente['id']}"):
-                    with st.spinner("Interpretando exames e gasometrias..."):
+                if st.button("🔍 Interpretar Gasometrias & Exames com Referências", key=f"btn_interp_exames_{paciente['id']}"):
+                    with st.spinner("Interpretando gasometrias e exames laboratoriais..."):
                         prompt_exame = f"""
-                        Atue como preceptor clínico. Interprete os exames laboratoriais, gasometrias e interconsultas correlacionando com o quadro clínico.
+                        Atue como preceptor clínico. Interprete separadamente as GASOMETRIAS (respeitando se são arteriais ou venosas) e os EXAMES LABORATORIAIS/INTERCONSULTAS, correlacionando com o quadro clínico.
                         Priorize as referências fornecidas e cite a fonte quando aplicável.
 
                         QUADRO CLÍNICO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
-                        EXAMES E GASOMETRIAS: {paciente.get('exames', '')}
+                        REGISTROS: {combinar_exames_para_analise(paciente)}
                         REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
                         """
                         res_exame = gerar_resposta_gemini(prompt_exame)
@@ -618,18 +825,18 @@ else:
                             st.markdown(res_exame)
 
             st.divider()
-            st.markdown("### 📈 Curva Evolutiva por Data (Laboratório e Gasometrias)")
-            st.write("Adicione valores numéricos com data (ex.: Hb, Creatinina, PCR, Lactato, pH, pCO2, pO2, HCO3, BE, SatO2) ou puxe direto dos exames e evoluções.")
+            st.markdown("### 📈 Curva Evolutiva por Data")
+            st.write("Adicione valores numéricos com data ou puxe direto das gasometrias, exames laboratoriais e evoluções.")
 
             c1, c2, c3, c4 = st.columns([2, 1.5, 1.5, 1])
             with c1:
-                nome_exame = st.text_input("Exame / Parâmetro", placeholder="Ex.: Lactato, pH, HCO3, Hb", key=f"nome_ex_{paciente['id']}")
+                nome_exame = st.text_input("Exame / Parâmetro", placeholder="Ex.: pH (Art), Lactato (Ven), Hb, Cr", key=f"nome_ex_{paciente['id']}")
             with c2:
                 valor_exame = st.text_input("Valor numérico", placeholder="Ex.: 7.38 ou 1.8", key=f"val_ex_{paciente['id']}")
             with c3:
                 data_exame = st.date_input("Data", value=date.today(), key=f"data_ex_{paciente['id']}")
             with c4:
-                unid_exame = st.text_input("Unidade", placeholder="mmol/L, mEq/L...", key=f"unid_ex_{paciente['id']}")
+                unid_exame = st.text_input("Unidade", placeholder="mmol/L, g/dL...", key=f"unid_ex_{paciente['id']}")
 
             b1, b2 = st.columns([1, 1.5])
             with b1:
@@ -648,16 +855,16 @@ else:
                     else:
                         st.warning("Informe o nome do exame/parâmetro e um valor numérico válido.")
             with b2:
-                if st.button("⚡ Puxar Exames & Gasometrias do Texto", key=f"btn_puxar_ex_{paciente['id']}"):
+                if st.button("⚡ Puxar Gasometrias & Laboratório do Texto", key=f"btn_puxar_ex_{paciente['id']}"):
                     texto_fonte = (
-                        f"EXAMES E GASOMETRIAS:\n{paciente.get('exames', '')}\n\n"
+                        f"{combinar_exames_para_analise(paciente)}\n\n"
                         f"EVOLUÇÕES:\n{paciente.get('evolucao_livre', '')}\n\n"
                         f"ADMISSÃO:\n{paciente.get('admissao', '')}"
                     )
                     if texto_fonte.strip():
-                        with st.spinner("Extraindo exames laboratoriais, gasometrias e datas..."):
+                        with st.spinner("Extraindo gasometrias, exames laboratoriais e datas..."):
                             prompt_ext = f"""
-                            Extraia do texto abaixo exames laboratoriais, parâmetros gasométricos (ex.: pH, pCO2, pO2, HCO3, BE, Lactato, SatO2) e outros valores numéricos com data (se não houver data explícita, use "{date.today().isoformat()}").
+                            Extraia do texto abaixo parâmetros gasométricos (indicando Art ou Ven no nome quando especificado, ex.: "pH (Art)", "HCO3 (Ven)", "Lactato") e exames laboratoriais numéricos com data (se não houver data explícita, use "{date.today().isoformat()}").
                             Retorne APENAS um JSON válido no formato:
                             [{{"exame": "Nome curto", "valor": 7.35, "data": "YYYY-MM-DD", "unidade": "mmol/L"}}]
                             Texto: {texto_fonte}
@@ -687,7 +894,7 @@ else:
                                         st.success(f"{adicionados} registro(s) extraído(s) e salvo(s)!")
                                         st.rerun()
                                     else:
-                                        st.info("Nenhum exame ou gasometria numérico com data foi encontrado.")
+                                        st.info("Nenhum valor numérico com data foi encontrado.")
                                 except Exception as e:
                                     st.error(f"Não foi possível ler os exames extraídos: {e}")
 
@@ -700,7 +907,7 @@ else:
 
                 if not df_ex.empty:
                     exames_disp = sorted(df_ex["exame"].unique().tolist())
-                    ex_sel = st.selectbox("Selecione o exame/gasometria para ver a curva:", exames_disp, key=f"sel_curva_{paciente['id']}")
+                    ex_sel = st.selectbox("Selecione o parâmetro para ver a curva:", exames_disp, key=f"sel_curva_{paciente['id']}")
                     sub_df = df_ex[df_ex["exame"] == ex_sel].sort_values("data_dt").copy()
 
                     primeiro_val = sub_df.iloc[0]["valor_num"]
@@ -749,31 +956,70 @@ else:
                         st.rerun()
 
         with aba4:
-            paciente["prescricao"] = st.text_area(
-                "Prescrição Médica Atual:",
-                value=paciente.get("prescricao", ""),
-                height=180,
-                key=f"presc_{paciente['id']}"
-            )
-            if st.button("💊 Analisar Prescrição", key=f"btn_analisar_presc_{paciente['id']}"):
-                with st.spinner("Analisando medicamentos..."):
-                    prompt_presc = f"""
-                    Para cada medicamento da prescrição abaixo, apresente de forma clara:
-1. Explicação sintética (para que serve)
-2. Mecanismo de ação
-3. Justificativa no caso clínico
-4. Principais cuidados e monitorização
+            st.markdown("### 📝 Prescrição Organizada por Categoria")
+            col_p1, col_p2 = st.columns(2)
+            with col_p1:
+                with st.container(border=True):
+                    st.markdown("**🥗 Dieta do Paciente**")
+                    paciente["presc_dieta"] = st.text_area(
+                        "Tipo de dieta, consistência, via, restrições e aceitação:",
+                        value=paciente.get("presc_dieta", ""),
+                        height=140,
+                        key=f"p_dieta_{paciente['id']}"
+                    )
 
-                    CASO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
-                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
-                    REFERÊNCIAS: {dados.get('referencias_texto', '')[:10000]}
-                    """
-                    res_presc = gerar_resposta_gemini(prompt_presc)
-                    if res_presc:
-                        st.markdown(res_presc)
-            if st.button("Salvar Prescrição", key=f"btn_save_presc_{paciente['id']}"):
-                salvar_dados(dados)
-                st.success("Prescrição salva no Supabase!")
+                with st.container(border=True):
+                    st.markdown("**💧 Hidratação e Acessos (Balanço Hídrico, Diurese e Dejeções)**")
+                    paciente["presc_hidratacao_acessos"] = st.text_area(
+                        "Hidratação venosa/manutenção, acessos (CVC, periférico, SNE, SVD), BH, diurese e dejeções:",
+                        value=paciente.get("presc_hidratacao_acessos", ""),
+                        height=165,
+                        key=f"p_hidra_{paciente['id']}"
+                    )
+
+            with col_p2:
+                with st.container(border=True):
+                    st.markdown("**💊 Medicamentos (Contínuos, Sintomáticos, Antimicrobianos)**")
+                    paciente["presc_medicamentos"] = st.text_area(
+                        "Separe ou liste medicamentos contínuos, sintomáticos e antimicrobianos (com doses/dias):",
+                        value=paciente.get("presc_medicamentos", ""),
+                        height=165,
+                        key=f"p_meds_{paciente['id']}"
+                    )
+
+                with st.container(border=True):
+                    st.markdown("**🛡️ Profilaxias**")
+                    paciente["presc_profilaxias"] = st.text_area(
+                        "Profilaxia de TEV, úlcera de estresse/LAMG, profilaxia infecciosa/oportunista etc.:",
+                        value=paciente.get("presc_profilaxias", ""),
+                        height=140,
+                        key=f"p_prof_{paciente['id']}"
+                    )
+
+            col_pb1, col_pb2 = st.columns(2)
+            with col_pb1:
+                if st.button("💾 Salvar Prescrição Completa", key=f"btn_save_presc_{paciente['id']}"):
+                    salvar_dados(dados)
+                    st.success("Prescrição salva no Supabase!")
+            with col_pb2:
+                if st.button("💊 Analisar Prescrição com Referências", key=f"btn_analisar_presc_{paciente['id']}"):
+                    with st.spinner("Analisando prescrição por categoria..."):
+                        prompt_presc = f"""
+                        Analise a prescrição estruturada abaixo, comentando os pontos principais em:
+                        1. Dieta
+                        2. Hidratação, acessos, balanço hídrico, diurese e dejeções
+                        3. Medicamentos (contínuos, sintomáticos e antimicrobianos — explicação sintética, mecanismo de ação, justificativa no caso e cuidados/monitorização)
+                        4. Profilaxias
+                        Utilize e cite as referências fornecidas quando aplicável.
+
+                        CASO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
+                        PRESCRIÇÃO:
+                        {combinar_prescricao_para_analise(paciente)}
+                        REFERÊNCIAS: {dados.get('referencias_texto', '')[:12000]}
+                        """
+                        res_presc = gerar_resposta_gemini(prompt_presc)
+                        if res_presc:
+                            st.markdown(res_presc)
 
         with aba5:
             paciente["procedimentos"] = st.text_area(
@@ -812,14 +1058,14 @@ else:
                     Elabore uma Síntese Clínica para estudo médico deste caso, contendo:
 - Resumo Executivo
 - Raciocínio Diagnóstico e Diagnósticos Diferenciais
-- Fisiopatologia e Correlação com Exames
-- Racional Terapêutico
+- Fisiopatologia e Correlação com Exames e Gasometrias
+- Racional Terapêutico (Dieta, Hidratação/Acessos, Medicamentos, Profilaxias)
 - Pontos-Chave para Estudo / Prova
 
                     ADMISSÃO: {paciente.get('admissao', '')}
                     EVOLUÇÃO: {paciente.get('evolucao_livre', '')}
-                    EXAMES: {paciente.get('exames', '')}
-                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
+                    EXAMES E GASOMETRIAS: {combinar_exames_para_analise(paciente)}
+                    PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
                     PROCEDIMENTOS: {paciente.get('procedimentos', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', '')[:15000]}
                     """
