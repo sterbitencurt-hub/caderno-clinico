@@ -22,7 +22,7 @@ CATEGORIAS_PRESCRICAO = [
     ("presc_itens_profilaxias", "Profilaxias", "Ex.: Enoxaparina 40 mg SC 1x/dia; Omeprazol 40 mg VO em jejum"),
 ]
 
-# --- ESTILO EDITORIAL OFF-WHITE + TIEMPOS FONT ---
+# --- ESTILO EDITORIAL OFF-WHITE + TIEMPOS FONT (SEM QUEBRAR ÍCONES) ---
 st.markdown(
     """
     <style>
@@ -38,13 +38,27 @@ st.markdown(
         --font-tiempos: "Tiempos Text", "Tiempos", "Newsreader", Georgia, "Times New Roman", serif;
     }
 
-    html, body, [class*="css"], .stMarkdown, .stText, p, span, label, input, textarea, select, button {
+    .stApp {
+        background-color: var(--bg-offwhite) !important;
+    }
+
+    .stApp .stMarkdown,
+    .stApp .stText,
+    .stApp p,
+    .stApp label,
+    .stApp input,
+    .stApp textarea,
+    .stApp button,
+    .stApp .stAlert {
         font-family: var(--font-tiempos) !important;
         color: var(--text-ink);
     }
 
-    .stApp {
-        background-color: var(--bg-offwhite) !important;
+    [data-testid="stIconMaterial"],
+    .material-symbols-outlined,
+    .material-icons,
+    .stExpander summary svg {
+        font-family: "Material Symbols Rounded", "Material Symbols Outlined", sans-serif !important;
     }
 
     [data-testid="stSidebar"] {
@@ -62,6 +76,12 @@ st.markdown(
         background-color: var(--surface-offwhite) !important;
         border: 1px solid var(--border-subtle) !important;
         border-radius: 8px !important;
+    }
+
+    [data-testid="stExpander"] summary {
+        padding: 0.55rem 0.85rem !important;
+        gap: 0.45rem !important;
+        align-items: center !important;
     }
 
     .stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] > div {
@@ -723,7 +743,6 @@ else:
                 else:
                     st.warning("O nome não pode ficar em branco.")
 
-        # Resumo SOAP no topo da página do paciente com opção de minimizar
         soap_min_key = f"soap_minimizado_{paciente['id']}"
         st.session_state.setdefault(soap_min_key, False)
 
