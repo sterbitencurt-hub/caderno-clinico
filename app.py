@@ -132,18 +132,22 @@ st.markdown(
         color: var(--text-ink) !important;
     }
 
+    /* Botões grandes tipo quadrado/card empilhados verticalmente na barra lateral */
     [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
     [data-testid="stSidebar"] .st-key-btn_card_erros button {
-        min-height: 5.2rem !important;
-        padding: 0.85rem 0.9rem !important;
+        min-height: 5.4rem !important;
+        padding: 0.9rem 1rem !important;
         border-radius: 12px !important;
         font-size: 1.12rem !important;
         font-weight: 600 !important;
         line-height: 1.25 !important;
         white-space: normal !important;
+        text-align: left !important;
+        justify-content: flex-start !important;
         background-color: #FBF9F5 !important;
         border: 1px solid #C8C0B0 !important;
         box-shadow: 0 1px 2px rgba(31, 30, 28, 0.04) !important;
+        margin-bottom: 0.35rem !important;
     }
 
     [data-testid="stSidebar"] .st-key-btn_card_pacientes button:hover,
@@ -499,6 +503,9 @@ def normalizar_dados(dados):
     dados.setdefault("caderno_erros", [])
     dados.setdefault("registro_provas", [])
     dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
+    for q in dados["caderno_erros"]:
+        q.setdefault("fotos", [])
+        q.setdefault("usar_refs_gerais", True)
     for p in dados["pacientes"]:
         p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
         for campo in ["admissao", "evolucao_livre", "exames", "prescricao", "procedimentos"]:
@@ -552,11 +559,11 @@ def salvar_dados(dados):
         st.error(f"Falha ao salvar no Supabase no momento: {e}")
         return False
 
-def upload_foto_supabase(arquivo, paciente_id):
+def upload_foto_supabase(arquivo, pasta_id):
     try:
         timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
         nome_limpo = arquivo.name.replace(" ", "_")
-        caminho = f"{paciente_id}/{timestamp}_{nome_limpo}"
+        caminho = f"{pasta_id}/{timestamp}_{nome_limpo}"
         conteudo = arquivo.getvalue()
         tipo_mime = arquivo.type or "image/jpeg"
         supabase.storage.from_(BUCKET_FOTOS).upload(
@@ -736,27 +743,45 @@ def renderizar_prontuario_paciente(paciente, dados):
 
         st.divider()
         st.markdown("### Interpretação do Caso com as Referências Salvas")
-        if st.button("Interpretar Caso com Referências", key=f"btn_interp_caso_{paciente['id']}"):
-            with st.spinner("Correlacionando admissão, evoluções e referências..."):
-                prompt_caso = f"""
-                Atue como preceptor clínico de medicina interna/cirurgia.
-                Analise o caso clínico abaixo correlacionando admissão e evoluções.
-                Priorize e utilize ativamente as REFERÊNCIAS científicas fornecidas pela usuária, citando a fonte quando aplicável e sinalizando pontos de atenção ou dados faltantes.
+        interp_min_key = f"interp_minimizada_{paciente['id']}"
+        st.session_state.setdefault(interp_min_key, False)
 
-                IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
-                ADMISSÃO: {paciente.get('admissao', '')}
-                EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
-                EXAMES: {combinar_exames_para_analise(paciente)}
-                PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
-                REFERÊNCIAS DA USUÁRIA: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
-                """
-                res_caso = gerar_resposta_gemini(prompt_caso)
-                if res_caso:
-                    paciente["interpretacao_caso"] = res_caso
-                    salvar_dados(dados)
+        c_int1, c_int2 = st.columns([2.1, 1.3])
+        with c_int1:
+            if st.button("Interpretar Caso com Referências", key=f"btn_interp_caso_{paciente['id']}"):
+                with st.spinner("Correlacionando admissão, evoluções e referências..."):
+                    prompt_caso = f"""
+                    Atue como preceptor clínico de medicina interna/cirurgia.
+                    Analise o caso clínico abaixo correlacionando admissão e evoluções.
+                    Priorize e utilize ativamente as REFERÊNCIAS científicas fornecidas pela usuária, citando a fonte quando aplicável e sinalizando pontos de atenção ou dados faltantes.
+
+                    IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
+                    ADMISSÃO: {paciente.get('admissao', '')}
+                    EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
+                    EXAMES: {combinar_exames_para_analise(paciente)}
+                    PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
+                    REFERÊNCIAS DA USUÁRIA: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                    """
+                    res_caso = gerar_resposta_gemini(prompt_caso)
+                    if res_caso:
+                        paciente["interpretacao_caso"] = res_caso
+                        st.session_state[interp_min_key] = False
+                        salvar_dados(dados)
+                        st.rerun()
+
+        with c_int2:
+            if paciente.get("interpretacao_caso"):
+                rot_int = "Mostrar Interpretação" if st.session_state[interp_min_key] else "Minimizar Interpretação"
+                if st.button(rot_int, key=f"btn_min_interp_{paciente['id']}"):
+                    st.session_state[interp_min_key] = not st.session_state[interp_min_key]
+                    st.rerun()
 
         if paciente.get("interpretacao_caso"):
-            st.markdown(paciente["interpretacao_caso"])
+            if st.session_state[interp_min_key]:
+                st.markdown('<p class="muted-note">Interpretação minimizada. Clique em "Mostrar Interpretação" para exibir.</p>', unsafe_allow_html=True)
+            else:
+                with st.container(border=True):
+                    st.markdown(paciente["interpretacao_caso"])
 
     with aba2:
         st.markdown("### Adicionar Nova Evolução")
@@ -1372,17 +1397,16 @@ with st.sidebar:
 
     area_ativa = st.session_state["area_principal_ativa"]
 
-    c_card1, c_card2 = st.columns(2)
-    with c_card1:
-        label_pac = "● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes"
-        if st.button(label_pac, key="btn_card_pacientes", use_container_width=True):
-            st.session_state["area_principal_ativa"] = "Registro de Pacientes"
-            st.rerun()
-    with c_card2:
-        label_err = "● Caderno de Erros" if area_ativa == "Caderno de Erros" else "Caderno de Erros"
-        if st.button(label_err, key="btn_card_erros", use_container_width=True):
-            st.session_state["area_principal_ativa"] = "Caderno de Erros"
-            st.rerun()
+    # Dois quadrados grandes empilhados verticalmente (um embaixo do outro)
+    label_pac = "● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes"
+    if st.button(label_pac, key="btn_card_pacientes", use_container_width=True):
+        st.session_state["area_principal_ativa"] = "Registro de Pacientes"
+        st.rerun()
+
+    label_err = "● Caderno de Erros" if area_ativa == "Caderno de Erros" else "Caderno de Erros"
+    if st.button(label_err, key="btn_card_erros", use_container_width=True):
+        st.session_state["area_principal_ativa"] = "Caderno de Erros"
+        st.rerun()
 
     if area_ativa == "Registro de Pacientes":
         st.divider()
@@ -1465,7 +1489,7 @@ with st.sidebar:
 # --- TELA: CADERNO DE ERROS ---
 if menu == "Caderno de Erros":
     st.header("Caderno de Erros")
-    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões embasadas nos PDFs e referências enviadas.")
+    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões embasadas nos PDFs e referências do site.")
 
     # --- REGISTRO DE PROVAS / SIMULADOS ---
     with st.expander("Registrar prova / simulado feito", expanded=False):
@@ -1573,10 +1597,15 @@ if menu == "Caderno de Erros":
             resposta_correta = st.text_input("Alternativa correta", key="erro_correta")
 
         referencias_questao = st.text_area(
-            "Referências bibliográficas / links (opcional)",
+            "Referências bibliográficas / links desta questão (opcional)",
             height=90,
             placeholder="Ex.: Diretriz X, edição/ano, capítulo ou link...",
             key="erro_referencias"
+        )
+        usar_refs_gerais_novo = st.checkbox(
+            "Usar também as referências gerais do site (Registro de Pacientes) ao gerar revisão",
+            value=True,
+            key="erro_usar_refs_gerais"
         )
         pdfs_questao = st.file_uploader(
             "Anexar PDFs de apoio (opcional)",
@@ -1584,11 +1613,18 @@ if menu == "Caderno de Erros":
             accept_multiple_files=True,
             key="erro_pdfs"
         )
+        fotos_questao = st.file_uploader(
+            "Adicionar fotos da questão (opcional — ECG, imagem, lesão, tabela)",
+            type=["png", "jpg", "jpeg"],
+            accept_multiple_files=True,
+            key="erro_fotos"
+        )
 
         if st.button("Salvar questão", type="primary", key="salvar_questao_erro"):
             if not enunciado.strip() or not alternativas.strip():
                 st.warning("Preencha o enunciado e as alternativas.")
             else:
+                questao_id = str(datetime.utcnow().timestamp()).replace(".", "_")
                 texto_pdfs = ""
                 nomes_pdfs = []
                 if pdfs_questao:
@@ -1602,8 +1638,15 @@ if menu == "Caderno de Erros":
                         except Exception as e:
                             st.warning(f"Não foi possível extrair o texto de {pdf.name}: {e}")
 
+                fotos_salvas = []
+                if fotos_questao:
+                    for foto in fotos_questao:
+                        caminho_f = upload_foto_supabase(foto, f"caderno_erros/{questao_id}")
+                        if caminho_f:
+                            fotos_salvas.append({"caminho": caminho_f, "nome": foto.name})
+
                 nova_questao = {
-                    "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
+                    "id": questao_id,
                     "prova": prova.strip(),
                     "especialidade": especialidade.strip(),
                     "assunto": assunto.strip(),
@@ -1612,8 +1655,10 @@ if menu == "Caderno de Erros":
                     "resposta_marcada": resposta_marcada.strip(),
                     "resposta_correta": resposta_correta.strip(),
                     "referencias": referencias_questao.strip(),
+                    "usar_refs_gerais": bool(usar_refs_gerais_novo),
                     "texto_pdfs": texto_pdfs[:50000],
                     "nomes_pdfs": nomes_pdfs,
+                    "fotos": fotos_salvas,
                     "revisao": ""
                 }
                 dados.setdefault("caderno_erros", []).insert(0, nova_questao)
@@ -1690,6 +1735,30 @@ if menu == "Caderno de Erros":
                     st.caption(f"Prova: {questao['prova']}")
                 st.markdown("**Enunciado**")
                 st.write(questao.get("enunciado", ""))
+
+                if questao.get("fotos"):
+                    st.markdown("**Fotos da questão**")
+                    cols_fq = st.columns(min(3, len(questao["fotos"])))
+                    for idx_fq, item_fq in enumerate(questao["fotos"]):
+                        caminho_fq = item_fq.get("caminho")
+                        url_fq = obter_url_foto(caminho_fq)
+                        col_alvo = cols_fq[idx_fq % len(cols_fq)]
+                        if url_fq:
+                            try:
+                                col_alvo.image(url_fq, caption=item_fq.get("nome", "Foto"), use_container_width=True)
+                            except Exception:
+                                url_fq_ren = obter_url_foto(caminho_fq, forcar_renovacao=True)
+                                if url_fq_ren:
+                                    col_alvo.image(url_fq_ren, caption=item_fq.get("nome", "Foto"), use_container_width=True)
+                                else:
+                                    col_alvo.info(f"Foto: {item_fq.get('nome', 'Arquivo')}")
+                        else:
+                            col_alvo.info(f"Foto: {item_fq.get('nome', 'Arquivo')}")
+                        if col_alvo.button("Remover foto", key=f"rem_foto_erro_{questao['id']}_{idx_fq}"):
+                            questao["fotos"].pop(idx_fq)
+                            if salvar_dados(dados):
+                                st.rerun()
+
                 st.markdown("**Alternativas**")
                 st.text(questao.get("alternativas", ""))
                 c1, c2 = st.columns(2)
@@ -1699,10 +1768,19 @@ if menu == "Caderno de Erros":
                 if questao.get("nomes_pdfs"):
                     st.caption("PDFs anexados: " + ", ".join(questao["nomes_pdfs"]))
 
+                usar_refs_site = st.checkbox(
+                    "Incluir referências gerais do site (Registro de Pacientes)",
+                    value=bool(questao.get("usar_refs_gerais", True)),
+                    key=f"chk_refs_site_{questao['id']}"
+                )
+                if usar_refs_site != bool(questao.get("usar_refs_gerais", True)):
+                    questao["usar_refs_gerais"] = usar_refs_site
+                    salvar_dados(dados)
+
                 if st.button("Gerar revisão", key=f"gerar_revisao_erro_{questao['id']}"):
                     refs_individuais = questao.get("referencias", "").strip()
                     texto_pdf = questao.get("texto_pdfs", "").strip()
-                    refs_gerais = (dados.get("referencias_texto") or "").strip()
+                    refs_gerais = (dados.get("referencias_texto") or "").strip() if usar_refs_site else ""
                     prompt_revisao = f"""
 Você é um professor de medicina ajudando uma estudante a revisar uma questão de prova de residência.
 Faça uma revisão curta, direta e específica, porém com explicação clínica/fisiopatológica bem embasada para cada alternativa (evitando frases genéricas ou superficiais).
@@ -1712,7 +1790,7 @@ REGRAS OBRIGATÓRIAS:
 - Explique, separadamente e com fundamento clínico/fisiopatológico concreto (em 1 a 3 frases curtas por letra), por que CADA uma das demais alternativas está errada ou o que ela pressupõe indevidamente.
 - Não acrescente dicas, macetes, pérolas, conclusão geral, resumo extra ou seção "para guardar para a prova".
 - Não invente justificativas nem atribua informações às referências sem suporte.
-- Priorize o material fornecido para esta questão (PDFs anexados e referências informadas). Se o material não sustentar o motivo de alguma alternativa específica, aponte isso claramente sem inventar.
+- Utilize e priorize todo o material fornecido (PDFs anexados, referências da questão e, quando habilitada, a base geral de referências do site). Se nenhuma fonte sustentar determinado ponto, aponte isso claramente sem inventar.
 - Se a resposta correta não estiver identificada ou houver ambiguidade, sinalize antes de presumir.
 - Use linguagem médica clara e precisa.
 
@@ -1734,8 +1812,8 @@ REFERÊNCIAS INFORMADAS PARA ESTA QUESTÃO:
 TEXTO EXTRAÍDO DOS PDFs ANEXADOS:
 {texto_pdf[:25000] if texto_pdf else 'Nenhum PDF anexado ou texto extraível.'}
 
-BASE GERAL DE REFERÊNCIAS DO CADERNO (complementar):
-{refs_gerais[:8000] if refs_gerais else 'Nenhuma referência geral cadastrada.'}
+REFERÊNCIAS GERAIS DO SITE (REGISTRO DE PACIENTES):
+{refs_gerais[:18000] if refs_gerais else ('Desativada para esta revisão.' if not usar_refs_site else 'Nenhuma referência geral cadastrada no site.')}
 
 FORMATO DA RESPOSTA:
 **Alternativa correta — [letra]:** justificativa embasada e direta.
