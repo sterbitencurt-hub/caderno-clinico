@@ -408,9 +408,10 @@ else:
             paciente["exames"] = st.text_area(
                 "Exames e Interconsultas (Laboratório, Gasometria, Culturas, Imagem, Anatomopatológico):",
                 value=paciente.get("exames", ""),
-                height=180
+                height=180,
+                key=f"exames_{paciente['id']}"
             )
-            if st.button("🔍 Interpretar Exames com Minhas Referências"):
+            if st.button("🔍 Interpretar Exames com Minhas Referências", key=f"btn_interp_exames_{paciente['id']}"):
                 with st.spinner("Interpretando exames com base nas suas referências..."):
                     prompt_exame = f"""
                     Atue como preceptor clínico. Interprete os exames correlacionando com o quadro clínico.
@@ -420,4 +421,92 @@ else:
                     EXAMES: {paciente.get('exames', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
                     """
-                    res_exame = gerar_resposta_gemini(prompt_ex
+                    res_exame = gerar_resposta_gemini(prompt_exame)
+                    if res_exame:
+                        st.markdown(res_exame)
+            if st.button("Salvar Exames", key=f"btn_save_exames_{paciente['id']}"):
+                salvar_dados(dados)
+                st.success("Exames salvos no Supabase!")
+
+        with aba3:
+            paciente["prescricao"] = st.text_area(
+                "Prescrição Médica Atual:",
+                value=paciente.get("prescricao", ""),
+                height=180,
+                key=f"presc_{paciente['id']}"
+            )
+            if st.button("💊 Analisar Prescrição", key=f"btn_analisar_presc_{paciente['id']}"):
+                with st.spinner("Analisando medicamentos..."):
+                    prompt_presc = f"""
+                    Para cada medicamento da prescrição abaixo, apresente de forma clara:
+1. Explicação sintética (para que serve)
+2. Mecanismo de ação
+3. Justificativa no caso clínico
+4. Principais cuidados e monitorização
+
+                    CASO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
+                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
+                    REFERÊNCIAS: {dados.get('referencias_texto', '')[:10000]}
+                    """
+                    res_presc = gerar_resposta_gemini(prompt_presc)
+                    if res_presc:
+                        st.markdown(res_presc)
+            if st.button("Salvar Prescrição", key=f"btn_save_presc_{paciente['id']}"):
+                salvar_dados(dados)
+                st.success("Prescrição salva no Supabase!")
+
+        with aba4:
+            paciente["procedimentos"] = st.text_area(
+                "Procedimentos Realizados e Observações:",
+                value=paciente.get("procedimentos", ""),
+                height=150,
+                key=f"proc_{paciente['id']}"
+            )
+            novas_fotos = st.file_uploader(
+                "Enviar novas fotos (lesões, lâminas, ECG, imagens)",
+                type=["png", "jpg", "jpeg"],
+                accept_multiple_files=True,
+                key=f"fotos_{paciente['id']}"
+            )
+            if st.button("Salvar Procedimentos e Fotos", key=f"btn_save_proc_{paciente['id']}"):
+                if novas_fotos:
+                    for foto in novas_fotos:
+                        caminho = upload_foto_supabase(foto, paciente["id"])
+                        paciente["fotos"].append({"caminho": caminho, "nome": foto.name})
+                salvar_dados(dados)
+                st.success("Procedimentos e fotos salvos no Supabase!")
+
+            if paciente["fotos"]:
+                st.markdown("**Fotos salvas na nuvem:**")
+                cols = st.columns(3)
+                for idx, item in enumerate(paciente["fotos"]):
+                    url = obter_url_foto(item["caminho"])
+                    if url:
+                        cols[idx % 3].image(url, caption=item.get("nome", "Foto"), use_container_width=True)
+
+        with aba5:
+            st.write("A síntese só é gerada quando você clicar no botão abaixo.")
+            if st.button("✨ Gerar Síntese Final para Estudo", key=f"btn_sintese_{paciente['id']}"):
+                with st.spinner("Gerando síntese para estudo..."):
+                    prompt_sintese = f"""
+                    Elabore uma Síntese Clínica para estudo médico deste caso, contendo:
+- Resumo Executivo
+- Raciocínio Diagnóstico e Diagnósticos Diferenciais
+- Fisiopatologia e Correlação com Exames
+- Racional Terapêutico
+- Pontos-Chave para Estudo / Prova
+
+                    ADMISSÃO: {paciente.get('admissao', '')}
+                    EVOLUÇÃO: {paciente.get('evolucao_livre', '')}
+                    EXAMES: {paciente.get('exames', '')}
+                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
+                    PROCEDIMENTOS: {paciente.get('procedimentos', '')}
+                    REFERÊNCIAS: {dados.get('referencias_texto', '')[:15000]}
+                    """
+                    res_sintese = gerar_resposta_gemini(prompt_sintese)
+                    if res_sintese:
+                        paciente["sintese"] = res_sintese
+                        salvar_dados(dados)
+
+            if paciente.get("sintese"):
+                st.markdown(paciente["sintese"])
