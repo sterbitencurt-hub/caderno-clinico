@@ -132,7 +132,6 @@ st.markdown(
         color: var(--text-ink) !important;
     }
 
-    /* Botões grandes tipo quadrado/card empilhados verticalmente na barra lateral */
     [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
     [data-testid="stSidebar"] .st-key-btn_card_erros button {
         min-height: 5.4rem !important;
@@ -1397,7 +1396,6 @@ with st.sidebar:
 
     area_ativa = st.session_state["area_principal_ativa"]
 
-    # Dois quadrados grandes empilhados verticalmente (um embaixo do outro)
     label_pac = "● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes"
     if st.button(label_pac, key="btn_card_pacientes", use_container_width=True):
         st.session_state["area_principal_ativa"] = "Registro de Pacientes"
@@ -1489,9 +1487,8 @@ with st.sidebar:
 # --- TELA: CADERNO DE ERROS ---
 if menu == "Caderno de Erros":
     st.header("Caderno de Erros")
-    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões embasadas nos PDFs e referências do site.")
+    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões didáticas embasadas nos PDFs e referências do site.")
 
-    # --- REGISTRO DE PROVAS / SIMULADOS ---
     with st.expander("Registrar prova / simulado feito", expanded=False):
         col_p1, col_p2 = st.columns([2.2, 1.3])
         with col_p1:
@@ -1782,18 +1779,41 @@ if menu == "Caderno de Erros":
                     texto_pdf = questao.get("texto_pdfs", "").strip()
                     refs_gerais = (dados.get("referencias_texto") or "").strip() if usar_refs_site else ""
                     prompt_revisao = f"""
-Você é um professor de medicina ajudando uma estudante a revisar uma questão de prova de residência.
-Faça uma revisão curta, direta e específica, porém com explicação clínica/fisiopatológica bem embasada para cada alternativa (evitando frases genéricas ou superficiais).
+Você é um professor de medicina escrevendo uma revisão altamente didática, clara e gostosa de ler para uma estudante de medicina revisar uma questão de prova.
 
-REGRAS OBRIGATÓRIAS:
-- Explique de forma objetiva e fundamentada por que a alternativa correta está correta (mecanismo, conduta, critério diagnóstico ou fisiopatologia conforme o material).
-- Explique, separadamente e com fundamento clínico/fisiopatológico concreto (em 1 a 3 frases curtas por letra), por que CADA uma das demais alternativas está errada ou o que ela pressupõe indevidamente.
-- Não acrescente dicas, macetes, pérolas, conclusão geral, resumo extra ou seção "para guardar para a prova".
-- Não invente justificativas nem atribua informações às referências sem suporte.
-- Utilize e priorize todo o material fornecido (PDFs anexados, referências da questão e, quando habilitada, a base geral de referências do site). Se nenhuma fonte sustentar determinado ponto, aponte isso claramente sem inventar.
-- Se a resposta correta não estiver identificada ou houver ambiguidade, sinalize antes de presumir.
-- Use linguagem médica clara e precisa.
+REGRAS DE CONTEÚDO E PRECISÃO:
+- Embase o raciocínio clínico, fisiopatológico e de conduta no material fornecido (PDFs anexados, referências da questão e, quando habilitada, referências gerais do site).
+- Não invente fatos, doses ou justificativas sem respaldo no material ou na medicina baseada em evidências; se faltar dado na questão ou nas fontes sobre algum ponto, sinalize com clareza.
+- Use metáforas simples e concretas (como "fechadura/chave" ou "outra porta") quando ajudarem a fixar o mecanismo, sem deixar de explicar o mecanismo fisiopatológico/farmacológico real.
+- Se a alternativa correta não estiver identificada ou houver ambiguidade, aponte isso antes de presumir.
 
+SIGA EXATAMENTE ESTA ESTRUTURA E FORMATO:
+
+**[Título curto e claro do tema/caso em letras minúsculas ou título simples]**
+
+**Alternativa correta:** [Letra e nome/resumo curto da alternativa correta]
+
+**O cenário:** [1 frase situando o caso clínico, a intervenção/conduta prévia ou falha terapêutica e o achado-chave que chama atenção.]
+
+**O raciocínio, passo a passo:**
+1. [Mecanismo fisiológico/farmacológico base da resposta normal ou da droga padrão.]
+2. [O que bloqueia, altera ou impede esse mecanismo no cenário apresentado e por que a conduta anterior não funcionou.]
+3. [Como a conduta correta contorna o bloqueio ou atua por via alternativa/mecanismo adequado.]
+4. [Resultado clínico/fisiológico esperado com a conduta correta.]
+
+**Resumo para fixar:** [1 frase síntese bem direta comparando o bloqueio/obstáculo e o mecanismo alternativo ou conduta-chave.]
+
+**Por que as outras estão erradas**
+
+| Alternativa | Por que errada |
+| --- | --- |
+| **[Letra]: [Nome/resumo]** | [Explicação objetiva e embasada do porquê está incorreta ou insuficiente neste caso.] |
+
+**Para lembrar na prova**
+* [Regra prática / associação direta para prova.]
+* [Pista típica do enunciado e o que ela sinaliza.]
+
+DADOS DA QUESTÃO:
 PROVA: {questao.get('prova', '')}
 ESPECIALIDADE: {questao.get('especialidade', '')}
 ASSUNTO: {questao.get('assunto', '')}
@@ -1814,15 +1834,8 @@ TEXTO EXTRAÍDO DOS PDFs ANEXADOS:
 
 REFERÊNCIAS GERAIS DO SITE (REGISTRO DE PACIENTES):
 {refs_gerais[:18000] if refs_gerais else ('Desativada para esta revisão.' if not usar_refs_site else 'Nenhuma referência geral cadastrada no site.')}
-
-FORMATO DA RESPOSTA:
-**Alternativa correta — [letra]:** justificativa embasada e direta.
-
-**Demais alternativas:**
-- **[letra]:** explicação embasada do porquê está incorreta no caso/tema.
-- Repetir para todas as alternativas incorretas.
 """
-                    with st.spinner("Gerando revisão embasada com base nas referências..."):
+                    with st.spinner("Gerando revisão didática com base nas referências..."):
                         revisao = gerar_resposta_gemini(prompt_revisao)
                     if revisao:
                         questao["revisao"] = revisao.strip()
