@@ -49,12 +49,109 @@ ESTRUTURA_INTERNATO = {
     }
 }
 
+def formatar_rotulo(chave):
+    mapa = {
+        "nome": "Nome",
+        "saps3": "SAPS 3",
+        "lista_problemas": "Problemas / Diagnósticos",
+        "data_admissao_uti": "Data de admissão",
+        "previsao_alta_uti": "Previsão de alta",
+        "motivo_permanencia": "Motivo de permanência",
+        "dva": "DVA",
+        "dieta": "Dieta",
+        "dialise": "Diálise",
+        "sedacao": "Sedação",
+        "data_cateter": "Data do cateter",
+        "sitio_cateter": "Sítio do cateter",
+        "sonda_vesical": "Sonda vesical",
+        "profilaxia_tev": "Profilaxia TEV",
+        "cateter_central": "Cateter central",
+        "profilaxia_lamg": "Profilaxia LAMG",
+        "nivel_mobilidade": "Mobilidade",
+        "limite_terapeutico": "Limite terapêutico",
+        "meta_dieta_alcancada": "Meta de dieta alcançada",
+        "suporte_respiratorio": "Suporte respiratório",
+        "indicacao_troca_cateter": "Indicação de troca de cateter",
+        "motivo_manutencao_cateter": "Motivo de manutenção do cateter",
+    }
+    if chave in mapa:
+        return mapa[chave]
+    return chave.replace("_", " ").capitalize()
+
+def formatar_valor_simples(valor):
+    if valor is None:
+        return ""
+    if isinstance(valor, bool):
+        return "Sim" if valor else "Não"
+    if isinstance(valor, list):
+        itens = [formatar_valor_simples(v) for v in valor if formatar_valor_simples(v)]
+        return ", ".join(itens)
+    if isinstance(valor, dict):
+        partes = []
+        for k, v in valor.items():
+            v_fmt = formatar_valor_simples(v)
+            if v_fmt:
+                partes.append(f"{formatar_rotulo(k)}: {v_fmt}")
+        return " | ".join(partes)
+    return str(valor).strip()
+
+def formatar_campo_clinico(conteudo):
+    if not conteudo:
+        return ""
+    if isinstance(conteudo, str):
+        return conteudo.strip()
+    if isinstance(conteudo, list):
+        linhas = []
+        for item in conteudo:
+            texto_item = formatar_valor_simples(item)
+            if texto_item:
+                linhas.append(f"• {texto_item}")
+        return "\n".join(linhas)
+    if isinstance(conteudo, dict):
+        linhas = []
+        for chave, valor in conteudo.items():
+            rotulo = formatar_rotulo(chave)
+            if isinstance(valor, list):
+                linhas.append(f"{rotulo}:")
+                for sub in valor:
+                    sub_txt = formatar_valor_simples(sub)
+                    if sub_txt:
+                        linhas.append(f"  • {sub_txt}")
+            elif isinstance(valor, dict):
+                sub_txt = formatar_valor_simples(valor)
+                if sub_txt:
+                    linhas.append(f"{rotulo}: {sub_txt}")
+            else:
+                val_txt = formatar_valor_simples(valor)
+                if val_txt:
+                    linhas.append(f"{rotulo}: {val_txt}")
+        return "\n".join(linhas)
+    return str(conteudo).strip()
+
+def extrair_identificacao_limpa(identificacao):
+    if isinstance(identificacao, dict):
+        nome = identificacao.get("nome") or identificacao.get("identificacao") or ""
+        saps = identificacao.get("saps3")
+        base = str(nome).strip() or "Paciente Importado"
+        if saps and str(saps).strip():
+            return f"{base} (SAPS 3: {str(saps).strip()})"
+        return base
+    return formatar_valor_simples(identificacao) or "Paciente Importado"
+
 def carregar_dados():
     resp = supabase.table("caderno_estado").select("dados").eq("id", "principal").execute()
     if resp.data and resp.data[0].get("dados"):
         dados = resp.data[0]["dados"]
         dados.setdefault("pacientes", [])
         dados.setdefault("referencias_texto", "")
+        for p in dados["pacientes"]:
+            p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
+            for campo in ["admissao", "evolucao_livre", "exames", "prescricao", "procedimentos"]:
+                if isinstance(p.get(campo), (dict, list)):
+                    p[campo] = formatar_campo_clinico(p[campo])
+            p.setdefault("fotos", [])
+            p.setdefault("sintese", "")
+            p.setdefault("interpretacao_caso", "")
         return dados
     return {"pacientes": [], "referencias_texto": ""}
 
@@ -89,6 +186,22 @@ def gerar_resposta_gemini(prompt):
     except Exception as e:
         st.error(f"Erro ao consultar o Gemini: {e}")
         return None
+
+def renderizar_bloco_organizado(titulo, texto):
+    with st.container(border=True):
+        st.markdown(f"**{titulo}**")
+        if texto and texto.strip():
+            for linha in texto.strip().splitlines():
+                linha_limpa = linha.strip()
+                if not linha_limpa:
+                    continue
+                if ":" in linha_limpa and not linha_limpa.startswith(("•", "-", "*")):
+                    chave, resto = linha_limpa.split(":", 1)
+                    st.markdown(f"- **{chave.strip()}:** {resto.strip()}")
+                else:
+                    st.markdown(linha_limpa)
+        else:
+            st.caption("Sem informações registradas ainda.")
 
 dados = carregar_dados()
 
@@ -144,6 +257,7 @@ elif menu == "📥 Importar do Google Docs":
                 prompt = f"""
                 Extraia os dados clínicos deste texto do Google Docs e retorne APENAS um JSON válido com as chaves:
                 "identificacao", "admissao", "evolucoes", "exames", "prescricao", "procedimentos".
+                Escreva os valores em texto clínico limpo e organizado em português (sem chaves JSON internas).
                 Texto: {texto_docs}
                 """
                 texto_resp = gerar_resposta_gemini(prompt)
@@ -156,14 +270,15 @@ elif menu == "📥 Importar do Google Docs":
                             "ano": ano,
                             "rodizio": rodizio,
                             "subrodizio": subrodizio,
-                            "identificacao": estruturado.get("identificacao", "Paciente Importado"),
-                            "admissao": estruturado.get("admissao", ""),
-                            "evolucao_livre": estruturado.get("evolucoes", ""),
-                            "exames": estruturado.get("exames", ""),
-                            "prescricao": estruturado.get("prescricao", ""),
-                            "procedimentos": estruturado.get("procedimentos", ""),
+                            "identificacao": extrair_identificacao_limpa(estruturado.get("identificacao", "Paciente Importado")),
+                            "admissao": formatar_campo_clinico(estruturado.get("admissao", "")),
+                            "evolucao_livre": formatar_campo_clinico(estruturado.get("evolucoes", "")),
+                            "exames": formatar_campo_clinico(estruturado.get("exames", "")),
+                            "prescricao": formatar_campo_clinico(estruturado.get("prescricao", "")),
+                            "procedimentos": formatar_campo_clinico(estruturado.get("procedimentos", "")),
                             "fotos": [],
-                            "sintese": ""
+                            "sintese": "",
+                            "interpretacao_caso": ""
                         }
                         dados["pacientes"].append(novo_paciente)
                         salvar_dados(dados)
@@ -196,7 +311,8 @@ else:
                     "prescricao": "",
                     "procedimentos": "",
                     "fotos": [],
-                    "sintese": ""
+                    "sintese": "",
+                    "interpretacao_caso": ""
                 })
                 salvar_dados(dados)
                 st.rerun()
@@ -208,8 +324,15 @@ else:
         selecionado_nome = st.selectbox("Selecione o paciente para abrir o prontuário:", nomes)
         paciente = next(p for p in pacientes_filtrados if p["identificacao"] == selecionado_nome)
         paciente.setdefault("fotos", [])
+        paciente.setdefault("interpretacao_caso", "")
 
         st.subheader(f"Prontuário: {paciente['identificacao']}")
+
+        col_res1, col_res2 = st.columns(2)
+        with col_res1:
+            renderizar_bloco_organizado("📌 Resumo da Admissão", paciente.get("admissao", ""))
+        with col_res2:
+            renderizar_bloco_organizado("🕒 Evoluções & Informações Registradas", paciente.get("evolucao_livre", ""))
 
         aba1, aba2, aba3, aba4, aba5 = st.tabs([
             "1. Admissão & Evolução",
@@ -220,19 +343,66 @@ else:
         ])
 
         with aba1:
+            st.markdown("### Adicionar Nova Evolução ou Informação")
+            nova_evolucao = st.text_area(
+                "Escreva aqui uma nova evolução diária, conduta, intercorrência ou informação complementar:",
+                placeholder="Ex.: 14/12/2026 — Paciente segue estável, sem novas intercorrências...",
+                height=120,
+                key=f"nova_evo_{paciente['id']}"
+            )
+            if st.button("➕ Adicionar Evolução ao Histórico", key=f"btn_add_evo_{paciente['id']}"):
+                if nova_evolucao.strip():
+                    data_hora = datetime.now().strftime("%d/%m/%Y %H:%M")
+                    entrada = f"[{data_hora}] {nova_evolucao.strip()}"
+                    atual = paciente.get("evolucao_livre", "").strip()
+                    paciente["evolucao_livre"] = f"{atual}\n\n{entrada}" if atual else entrada
+                    salvar_dados(dados)
+                    st.success("Nova evolução adicionada e salva no Supabase!")
+                    st.rerun()
+                else:
+                    st.warning("Digite alguma informação antes de adicionar.")
+
+            st.divider()
+            st.markdown("### Editar Admissão e Histórico Completo")
             paciente["admissao"] = st.text_area(
-                "Admissão (QP, HMA, Antecedentes, Exame Físico, Hipóteses):",
+                "Admissão (QP, HMA, Antecedentes, Exame Físico, Hipóteses / Problemas):",
                 value=paciente.get("admissao", ""),
-                height=180
+                height=180,
+                key=f"adm_{paciente['id']}"
             )
             paciente["evolucao_livre"] = st.text_area(
-                "Evolução Diária (Texto livre e intercorrências):",
+                "Histórico de Evoluções / Informações (editável):",
                 value=paciente.get("evolucao_livre", ""),
-                height=220
+                height=200,
+                key=f"evo_hist_{paciente['id']}"
             )
-            if st.button("Salvar Admissão e Evolução"):
+            if st.button("💾 Salvar Admissão e Evoluções", key=f"btn_save_adm_{paciente['id']}"):
                 salvar_dados(dados)
                 st.success("Salvo no Supabase!")
+
+            st.divider()
+            st.markdown("### 🧠 Interpretação Clínica com as Referências Salvas")
+            if st.button("🔍 Interpretar Caso com Minhas Referências", key=f"btn_interp_caso_{paciente['id']}"):
+                with st.spinner("Correlacionando admissão, evoluções e suas referências..."):
+                    prompt_caso = f"""
+                    Atue como preceptor clínico de medicina interna/cirurgia.
+                    Analise o caso clínico abaixo correlacionando admissão e evoluções/informações adicionadas.
+                    Priorize e utilize ativamente as REFERÊNCIAS científicas fornecidas pela usuária, citando a fonte quando aplicável e sinalizando pontos que merecem atenção ou dados que ainda faltam para fechar condutas.
+
+                    IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
+                    ADMISSÃO: {paciente.get('admissao', '')}
+                    EVOLUÇÕES / INFORMAÇÕES: {paciente.get('evolucao_livre', '')}
+                    EXAMES: {paciente.get('exames', '')}
+                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
+                    REFERÊNCIAS DA USUÁRIA: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                    """
+                    res_caso = gerar_resposta_gemini(prompt_caso)
+                    if res_caso:
+                        paciente["interpretacao_caso"] = res_caso
+                        salvar_dados(dados)
+
+            if paciente.get("interpretacao_caso"):
+                st.markdown(paciente["interpretacao_caso"])
 
         with aba2:
             paciente["exames"] = st.text_area(
@@ -250,90 +420,4 @@ else:
                     EXAMES: {paciente.get('exames', '')}
                     REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
                     """
-                    res_exame = gerar_resposta_gemini(prompt_exame)
-                    if res_exame:
-                        st.markdown(res_exame)
-            if st.button("Salvar Exames"):
-                salvar_dados(dados)
-                st.success("Exames salvos no Supabase!")
-
-        with aba3:
-            paciente["prescricao"] = st.text_area(
-                "Prescrição Médica Atual:",
-                value=paciente.get("prescricao", ""),
-                height=180
-            )
-            if st.button("💊 Analisar Prescrição"):
-                with st.spinner("Analisando medicamentos..."):
-                    prompt_presc = f"""
-                    Para cada medicamento da prescrição abaixo, apresente de forma clara:
-1. Explicação sintética (para que serve)
-2. Mecanismo de ação
-3. Justificativa no caso clínico
-4. Principais cuidados e monitorização
-
-                    CASO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
-                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
-                    REFERÊNCIAS: {dados.get('referencias_texto', '')[:10000]}
-                    """
-                    res_presc = gerar_resposta_gemini(prompt_presc)
-                    if res_presc:
-                        st.markdown(res_presc)
-            if st.button("Salvar Prescrição"):
-                salvar_dados(dados)
-                st.success("Prescrição salva no Supabase!")
-
-        with aba4:
-            paciente["procedimentos"] = st.text_area(
-                "Procedimentos Realizados e Observações:",
-                value=paciente.get("procedimentos", ""),
-                height=150
-            )
-            novas_fotos = st.file_uploader(
-                "Enviar novas fotos (lesões, lâminas, ECG, imagens)",
-                type=["png", "jpg", "jpeg"],
-                accept_multiple_files=True,
-                key=f"fotos_{paciente['id']}"
-            )
-            if st.button("Salvar Procedimentos e Fotos"):
-                if novas_fotos:
-                    for foto in novas_fotos:
-                        caminho = upload_foto_supabase(foto, paciente["id"])
-                        paciente["fotos"].append({"caminho": caminho, "nome": foto.name})
-                salvar_dados(dados)
-                st.success("Procedimentos e fotos salvos no Supabase!")
-
-            if paciente["fotos"]:
-                st.markdown("**Fotos salvas na nuvem:**")
-                cols = st.columns(3)
-                for idx, item in enumerate(paciente["fotos"]):
-                    url = obter_url_foto(item["caminho"])
-                    if url:
-                        cols[idx % 3].image(url, caption=item.get("nome", "Foto"), use_container_width=True)
-
-        with aba5:
-            st.write("A síntese só é gerada quando você clicar no botão abaixo.")
-            if st.button("✨ Gerar Síntese Final para Estudo"):
-                with st.spinner("Gerando síntese para estudo..."):
-                    prompt_sintese = f"""
-                    Elabore uma Síntese Clínica para estudo médico deste caso, contendo:
-- Resumo Executivo
-- Raciocínio Diagnóstico e Diagnósticos Diferenciais
-- Fisiopatologia e Correlação com Exames
-- Racional Terapêutico
-- Pontos-Chave para Estudo / Prova
-
-                    ADMISSÃO: {paciente.get('admissao', '')}
-                    EVOLUÇÃO: {paciente.get('evolucao_livre', '')}
-                    EXAMES: {paciente.get('exames', '')}
-                    PRESCRIÇÃO: {paciente.get('prescricao', '')}
-                    PROCEDIMENTOS: {paciente.get('procedimentos', '')}
-                    REFERÊNCIAS: {dados.get('referencias_texto', '')[:15000]}
-                    """
-                    res_sintese = gerar_resposta_gemini(prompt_sintese)
-                    if res_sintese:
-                        paciente["sintese"] = res_sintese
-                        salvar_dados(dados)
-
-            if paciente.get("sintese"):
-                st.markdown(paciente["sintese"])
+                    res_exame = gerar_resposta_gemini(prompt_ex
