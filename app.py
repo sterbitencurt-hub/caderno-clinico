@@ -1,6 +1,8 @@
 import streamlit as st
 import json
-from datetime import datetime
+import re
+from datetime import datetime, date
+import pandas as pd
 from pypdf import PdfReader
 from google import genai
 from supabase import create_client
@@ -30,22 +32,22 @@ supabase = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 BUCKET_FOTOS = "fotos-clinicas"
 
 # --- ESTRUTURA DE RODÍZIOS E SUB-RODÍZIOS ---
-ESTRUTURA_INTERNATO = {
+ESTRUTURA_PADRAO = {
     "1º Ano": {
-        "Clínica Médica": ["Enfermaria 2A", "Enfermaria 2D", "Ambulatório", "Geral"],
-        "Pediatria": ["Enfermaria", "Pronto Atendimento", "Ambulatório"],
-        "Cirurgia": ["Enfermaria", "Centro Cirúrgico", "Ambulatório"],
-        "Obstetrícia": ["Centro Obstétrico", "Enfermaria", "Pré-natal"],
+        "Clínica Médica": ["Enfermaria 2A", "Enfermaria 2D", "Geriatria", "Dermatologia", "Subespecialidades"],
+        "Pediatria": ["Enfermaria Geral", "Pronto Atendimento", "Ambulatório", "Neonatologia"],
+        "Cirurgia": ["Abdominal", "Metabólica", "Plástica", "Cardio-torácica", "Enfermaria"],
+        "Obstetrícia": ["Centro Obstétrico", "Alojamento Conjunto / Enfermaria", "Pré-natal de Alto Risco"],
         "Urgência e Emergência": ["Sala Vermelha", "Observação", "SAMU"],
         "MFC": ["UBS / ESF", "Visita Domiciliar"]
     },
     "2º Ano": {
         "Clínica Médica": ["Enfermaria", "Subespecialidades", "Ambulatório"],
-        "Ginecologia": ["Enfermaria", "Ambulatório", "Centro Cirúrgico"],
-        "Pediatria": ["Neonatologia", "Enfermaria", "Urgência"],
-        "Cirurgia": ["Cirurgia Geral", "Especialidades"],
+        "Ginecologia": ["Ginecologia Geral", "Mastologia", "Uroginecologia / Endoscopia"],
+        "Pediatria": ["Neonatologia", "Enfermaria", "Urgência Pediátrica"],
+        "Cirurgia": ["Cirurgia Geral", "Cirurgia do Trauma", "Especialidades Cirúrgicas"],
         "UTI": ["UTI Geral", "UTI Coronariana"],
-        "Psiquiatria": ["Enfermaria", "CAPS / Ambulatório", "Emergência"]
+        "Psiquiatria": ["Enfermaria", "CAPS / Ambulatório", "Emergência Psiquiátrica"]
     }
 }
 
@@ -138,12 +140,30 @@ def extrair_identificacao_limpa(identificacao):
         return base
     return formatar_valor_simples(identificacao) or "Paciente Importado"
 
+def mesclar_estrutura(salva):
+    estrutura = {
+        ano_k: {rod_k: list(subs_v) for rod_k, subs_v in rods_d.items()}
+        for ano_k, rods_d in ESTRUTURA_PADRAO.items()
+    }
+    if isinstance(salva, dict):
+        for ano_k, rods_d in salva.items():
+            estrutura.setdefault(ano_k, {})
+            if isinstance(rods_d, dict):
+                for rod_k, subs_v in rods_d.items():
+                    estrutura[ano_k].setdefault(rod_k, [])
+                    if isinstance(subs_v, list):
+                        for s in subs_v:
+                            if s and s not in estrutura[ano_k][rod_k]:
+                                estrutura[ano_k][rod_k].append(s)
+    return estrutura
+
 def carregar_dados():
     resp = supabase.table("caderno_estado").select("dados").eq("id", "principal").execute()
     if resp.data and resp.data[0].get("dados"):
         dados = resp.data[0]["dados"]
         dados.setdefault("pacientes", [])
         dados.setdefault("referencias_texto", "")
+        dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
         for p in dados["pacientes"]:
             p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
             for campo in ["admissao", "evolucao_livre", "exames", "prescricao", "procedimentos"]:
@@ -152,8 +172,13 @@ def carregar_dados():
             p.setdefault("fotos", [])
             p.setdefault("sintese", "")
             p.setdefault("interpretacao_caso", "")
+            p.setdefault("exames_serie", [])
         return dados
-    return {"pacientes": [], "referencias_texto": ""}
+    return {
+        "pacientes": [],
+        "referencias_texto": "",
+        "estrutura_subrodizios": mesclar_estrutura(None)
+    }
 
 def salvar_dados(dados):
     supabase.table("caderno_estado").upsert({
@@ -203,14 +228,61 @@ def renderizar_bloco_organizado(titulo, texto):
         else:
             st.caption("Sem informações registradas ainda.")
 
+def normalizar_data_iso(valor_data):
+    if not valor_data:
+        return date.today().isoformat()
+    s = str(valor_data).strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s[:10], fmt).date().isoformat()
+        except ValueError:
+            continue
+    return date.today().isoformat()
+
+def parsear_numero(valor_num):
+    if isinstance(valor_num, (int, float)):
+        return float(valor_num)
+    if valor_num is None:
+        return None
+    s = str(valor_num).strip().replace(",", ".")
+    match = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not match:
+        return None
+    try:
+        return float(match.group(0))
+    except ValueError:
+        return None
+
 dados = carregar_dados()
+estrutura = dados["estrutura_subrodizios"]
 
 # --- BARRA LATERAL ---
 with st.sidebar:
     st.title("🩺 Caderno Clínico 3.0")
-    ano = st.selectbox("Ano do Internato", list(ESTRUTURA_INTERNATO.keys()))
-    rodizio = st.selectbox("Rodízio", list(ESTRUTURA_INTERNATO[ano].keys()))
-    subrodizio = st.selectbox("Sub-rodízio", ESTRUTURA_INTERNATO[ano][rodizio])
+    ano = st.selectbox("Ano do Internato", list(estrutura.keys()))
+    rodizio = st.selectbox("Rodízio", list(estrutura[ano].keys()))
+
+    opcoes_sub = list(estrutura[ano][rodizio]) + ["+ Adicionar sub-rodízio..."]
+    sub_escolha = st.selectbox("Sub-rodízio", opcoes_sub)
+
+    if sub_escolha == "+ Adicionar sub-rodízio...":
+        novo_sub = st.text_input("Nome do novo sub-rodízio:", placeholder="Ex.: Coloproctologia")
+        if st.button("Salvar Sub-rodízio"):
+            nome_sub = novo_sub.strip()
+            if nome_sub:
+                if nome_sub not in estrutura[ano][rodizio]:
+                    estrutura[ano][rodizio].append(nome_sub)
+                    salvar_dados(dados)
+                st.session_state["subrodizio_ativo"] = nome_sub
+                st.rerun()
+            else:
+                st.warning("Digite o nome do sub-rodízio.")
+        subrodizio = st.session_state.get("subrodizio_ativo")
+        if subrodizio not in estrutura[ano][rodizio]:
+            subrodizio = estrutura[ano][rodizio][0] if estrutura[ano][rodizio] else "Geral"
+    else:
+        subrodizio = sub_escolha
+        st.session_state["subrodizio_ativo"] = subrodizio
 
     st.divider()
     menu = st.radio(
@@ -278,7 +350,8 @@ elif menu == "📥 Importar do Google Docs":
                             "procedimentos": formatar_campo_clinico(estruturado.get("procedimentos", "")),
                             "fotos": [],
                             "sintese": "",
-                            "interpretacao_caso": ""
+                            "interpretacao_caso": "",
+                            "exames_serie": []
                         }
                         dados["pacientes"].append(novo_paciente)
                         salvar_dados(dados)
@@ -312,7 +385,8 @@ else:
                     "procedimentos": "",
                     "fotos": [],
                     "sintese": "",
-                    "interpretacao_caso": ""
+                    "interpretacao_caso": "",
+                    "exames_serie": []
                 })
                 salvar_dados(dados)
                 st.rerun()
@@ -325,8 +399,26 @@ else:
         paciente = next(p for p in pacientes_filtrados if p["identificacao"] == selecionado_nome)
         paciente.setdefault("fotos", [])
         paciente.setdefault("interpretacao_caso", "")
+        paciente.setdefault("exames_serie", [])
 
-        st.subheader(f"Prontuário: {paciente['identificacao']}")
+        col_tit, col_del = st.columns([4, 1])
+        with col_tit:
+            st.subheader(f"Prontuário: {paciente['identificacao']}")
+        with col_del:
+            confirm_key = f"confirm_del_{paciente['id']}"
+            if not st.session_state.get(confirm_key):
+                if st.button("🗑️ Excluir Paciente", key=f"btn_del_{paciente['id']}"):
+                    st.session_state[confirm_key] = True
+                    st.rerun()
+            else:
+                if st.button("⚠️ Confirmar Exclusão", key=f"btn_conf_del_{paciente['id']}", type="primary"):
+                    dados["pacientes"] = [p for p in dados["pacientes"] if p["id"] != paciente["id"]]
+                    st.session_state[confirm_key] = False
+                    salvar_dados(dados)
+                    st.rerun()
+                if st.button("Cancelar", key=f"btn_canc_del_{paciente['id']}"):
+                    st.session_state[confirm_key] = False
+                    st.rerun()
 
         col_res1, col_res2 = st.columns(2)
         with col_res1:
@@ -334,12 +426,13 @@ else:
         with col_res2:
             renderizar_bloco_organizado("🕒 Evoluções & Informações Registradas", paciente.get("evolucao_livre", ""))
 
-        aba1, aba2, aba3, aba4, aba5 = st.tabs([
+        aba1, aba2, aba3, aba4, aba5, aba6 = st.tabs([
             "1. Admissão & Evolução",
             "2. Exames & Interconsultas",
-            "3. Prescrições",
-            "4. Procedimentos & Fotos",
-            "5. Síntese para Estudo"
+            "3. Curva de Exames",
+            "4. Prescrições",
+            "5. Procedimentos & Fotos",
+            "6. Síntese para Estudo"
         ])
 
         with aba1:
@@ -429,6 +522,137 @@ else:
                 st.success("Exames salvos no Supabase!")
 
         with aba3:
+            st.markdown("### 📈 Curva Evolutiva de Exames por Data")
+            st.write("Adicione valores numéricos com data para acompanhar se o exame está aumentando, diminuindo ou estável, ou puxe exames já citados na evolução/exames.")
+
+            c1, c2, c3, c4 = st.columns([2, 1.5, 1.5, 1])
+            with c1:
+                nome_exame = st.text_input("Exame (ex.: Hb, Creatinina, PCR, Lactato)", key=f"nome_ex_{paciente['id']}")
+            with c2:
+                valor_exame = st.text_input("Valor numérico", placeholder="Ex.: 10.4", key=f"val_ex_{paciente['id']}")
+            with c3:
+                data_exame = st.date_input("Data do exame", value=date.today(), key=f"data_ex_{paciente['id']}")
+            with c4:
+                unid_exame = st.text_input("Unidade", placeholder="g/dL, mg/dL...", key=f"unid_ex_{paciente['id']}")
+
+            b1, b2 = st.columns([1, 1.5])
+            with b1:
+                if st.button("➕ Adicionar à Curva", key=f"btn_add_curva_{paciente['id']}"):
+                    num = parsear_numero(valor_exame)
+                    if nome_exame.strip() and num is not None:
+                        paciente["exames_serie"].append({
+                            "exame": nome_exame.strip(),
+                            "valor": num,
+                            "data": data_exame.isoformat(),
+                            "unidade": unid_exame.strip()
+                        })
+                        salvar_dados(dados)
+                        st.success("Ponto adicionado à curva!")
+                        st.rerun()
+                    else:
+                        st.warning("Informe o nome do exame e um valor numérico válido.")
+            with b2:
+                if st.button("⚡ Puxar Exames da Evolução e Registros", key=f"btn_puxar_ex_{paciente['id']}"):
+                    texto_fonte = (
+                        f"EVOLUÇÃO:\n{paciente.get('evolucao_livre', '')}\n\n"
+                        f"EXAMES:\n{paciente.get('exames', '')}\n\n"
+                        f"ADMISSÃO:\n{paciente.get('admissao', '')}"
+                    )
+                    if texto_fonte.strip():
+                        with st.spinner("Extraindo exames numéricos e datas da evolução..."):
+                            prompt_ext = f"""
+                            Extraia do texto abaixo exames laboratoriais/quantitativos com valor numérico e data (se houver; se não houver data explícita, use "{date.today().isoformat()}").
+                            Retorne APENAS um JSON válido no formato:
+                            [{{"exame": "Nome curto", "valor": 12.3, "data": "YYYY-MM-DD", "unidade": "mg/dL"}}]
+                            Texto: {texto_fonte}
+                            """
+                            resp_ext = gerar_resposta_gemini(prompt_ext)
+                            if resp_ext:
+                                limpo_ext = resp_ext.replace("```json", "").replace("```", "").strip()
+                                try:
+                                    itens_ext = json.loads(limpo_ext)
+                                    adicionados = 0
+                                    if isinstance(itens_ext, list):
+                                        for item in itens_ext:
+                                            if not isinstance(item, dict):
+                                                continue
+                                            num = parsear_numero(item.get("valor"))
+                                            nome_it = str(item.get("exame", "")).strip()
+                                            if nome_it and num is not None:
+                                                paciente["exames_serie"].append({
+                                                    "exame": nome_it,
+                                                    "valor": num,
+                                                    "data": normalizar_data_iso(item.get("data")),
+                                                    "unidade": str(item.get("unidade", "")).strip()
+                                                })
+                                                adicionados += 1
+                                    if adicionados:
+                                        salvar_dados(dados)
+                                        st.success(f"{adicionados} registro(s) extraído(s) e salvo(s)!")
+                                        st.rerun()
+                                    else:
+                                        st.info("Nenhum exame numérico com data foi encontrado no texto atual.")
+                                except Exception as e:
+                                    st.error(f"Não foi possível ler os exames extraídos: {e}")
+
+            if paciente["exames_serie"]:
+                df_ex = pd.DataFrame(paciente["exames_serie"])
+                df_ex["valor_num"] = pd.to_numeric(df_ex["valor"], errors="coerce")
+                df_ex = df_ex.dropna(subset=["valor_num"])
+                df_ex["data_dt"] = pd.to_datetime(df_ex["data"], errors="coerce")
+                df_ex = df_ex.dropna(subset=["data_dt"]).sort_values(["exame", "data_dt"])
+
+                if not df_ex.empty:
+                    exames_disp = sorted(df_ex["exame"].unique().tolist())
+                    ex_sel = st.selectbox("Selecione o exame para ver a curva:", exames_disp, key=f"sel_curva_{paciente['id']}")
+                    sub_df = df_ex[df_ex["exame"] == ex_sel].sort_values("data_dt").copy()
+
+                    primeiro_val = sub_df.iloc[0]["valor_num"]
+                    ultimo_val = sub_df.iloc[-1]["valor_num"]
+                    diff = ultimo_val - primeiro_val
+                    unid_atual = sub_df.iloc[-1].get("unidade", "")
+                    sufixo_unid = f" {unid_atual}" if unid_atual else ""
+
+                    if len(sub_df) == 1:
+                        tendencia = "Apenas 1 registro"
+                    elif diff > 0:
+                        pct = f" ({(diff / primeiro_val) * 100:+.1f}%)" if primeiro_val != 0 else ""
+                        tendencia = f"⬆️ Aumentando ({diff:+.2f}{sufixo_unid}{pct} do 1º ao último)"
+                    elif diff < 0:
+                        pct = f" ({(diff / primeiro_val) * 100:+.1f}%)" if primeiro_val != 0 else ""
+                        tendencia = f"⬇️ Diminuindo ({diff:+.2f}{sufixo_unid}{pct} do 1º ao último)"
+                    else:
+                        tendencia = "➡️ Estável (sem variação entre 1º e último)"
+
+                    m1, m2, m3 = st.columns(3)
+                    m1.metric("Último valor", f"{ultimo_val:g}{sufixo_unid}")
+                    m2.metric("Variação no período", f"{diff:+g}{sufixo_unid}" if len(sub_df) > 1 else "—")
+                    m3.markdown(f"**Tendência:**\n{tendencia}")
+
+                    chart_df = sub_df.set_index("data_dt")[["valor_num"]].rename(columns={"valor_num": ex_sel})
+                    st.line_chart(chart_df, height=280)
+
+                    sub_df["var_anterior"] = sub_df["valor_num"].diff()
+                    sub_df["direcao"] = sub_df["var_anterior"].apply(
+                        lambda x: "— (inicial)" if pd.isna(x) else ("⬆️ Subiu" if x > 0 else ("⬇️ Caiu" if x < 0 else "➡️ Manteve"))
+                    )
+                    tabela_ex = pd.DataFrame({
+                        "Data": sub_df["data_dt"].dt.strftime("%d/%m/%Y"),
+                        "Exame": sub_df["exame"],
+                        "Valor": sub_df["valor_num"],
+                        "Unidade": sub_df["unidade"],
+                        "Vs. anterior": sub_df["direcao"]
+                    })
+                    st.dataframe(tabela_ex, use_container_width=True, hide_index=True)
+
+                    if st.button("Limpar registros deste exame", key=f"btn_limp_ex_{paciente['id']}"):
+                        paciente["exames_serie"] = [
+                            item for item in paciente["exames_serie"] if item.get("exame") != ex_sel
+                        ]
+                        salvar_dados(dados)
+                        st.rerun()
+
+        with aba4:
             paciente["prescricao"] = st.text_area(
                 "Prescrição Médica Atual:",
                 value=paciente.get("prescricao", ""),
@@ -455,7 +679,7 @@ else:
                 salvar_dados(dados)
                 st.success("Prescrição salva no Supabase!")
 
-        with aba4:
+        with aba5:
             paciente["procedimentos"] = st.text_area(
                 "Procedimentos Realizados e Observações:",
                 value=paciente.get("procedimentos", ""),
@@ -484,7 +708,7 @@ else:
                     if url:
                         cols[idx % 3].image(url, caption=item.get("nome", "Foto"), use_container_width=True)
 
-        with aba5:
+        with aba6:
             st.write("A síntese só é gerada quando você clicar no botão abaixo.")
             if st.button("✨ Gerar Síntese Final para Estudo", key=f"btn_sintese_{paciente['id']}"):
                 with st.spinner("Gerando síntese para estudo..."):
