@@ -1494,10 +1494,66 @@ else:
                 if salvar_dados(dados):
                     st.rerun()
 
+       # Seleção do paciente
+    st.session_state.setdefault("paciente_selecionado_id", None)
+
     if not pacientes_filtrados:
         st.info("Nenhum paciente cadastrado neste sub-rodízio ainda.")
+
     else:
-        abas_pacientes = st.tabs([p["identificacao"] for p in pacientes_filtrados])
-        for aba_pac, pac in zip(abas_pacientes, pacientes_filtrados):
-            with aba_pac:
-                renderizar_prontuario_paciente(pac, dados)
+        paciente_selecionado_id = st.session_state["paciente_selecionado_id"]
+
+        paciente_selecionado = next(
+            (
+                p for p in pacientes_filtrados
+                if p["id"] == paciente_selecionado_id
+            ),
+            None
+        )
+
+        # TELA DO PRONTUÁRIO
+        if paciente_selecionado:
+
+            if st.button("← Voltar para Meus Pacientes"):
+                st.session_state["paciente_selecionado_id"] = None
+                st.rerun()
+
+            st.divider()
+
+            renderizar_prontuario_paciente(
+                paciente_selecionado,
+                dados
+            )
+
+        # LISTA DE PACIENTES
+        else:
+
+            st.markdown("### Pacientes cadastrados")
+            st.caption("Selecione um paciente para abrir seu prontuário.")
+
+            for pac in pacientes_filtrados:
+
+                with st.container(border=True):
+
+                    col_nome, col_botao = st.columns([4, 1.3])
+
+                    with col_nome:
+                        st.markdown(
+                            f"### {pac['identificacao']}"
+                        )
+                        st.caption(
+                            f"{pac['ano']} · {pac['rodizio']} · "
+                            f"{pac['subrodizio']}"
+                        )
+
+                    with col_botao:
+                        if st.button(
+                            "Abrir prontuário →",
+                            key=f"abrir_paciente_{pac['id']}",
+                            use_container_width=True
+                        ):
+                            st.session_state[
+                                "paciente_selecionado_id"
+                            ] = pac["id"]
+
+                            st.rerun()
