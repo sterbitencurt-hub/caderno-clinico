@@ -194,6 +194,7 @@ def estrutura_vazia():
     return {
         "pacientes": [],
         "referencias_texto": "",
+        "caderno_erros": [],
         "estrutura_subrodizios": mesclar_estrutura(None)
     }
 
@@ -449,6 +450,7 @@ def combinar_exames_para_analise(paciente):
 def normalizar_dados(dados):
     dados.setdefault("pacientes", [])
     dados.setdefault("referencias_texto", "")
+    dados.setdefault("caderno_erros", [])
     dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
     for p in dados["pacientes"]:
         p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
@@ -1346,11 +1348,178 @@ with st.sidebar:
     st.divider()
     menu = st.radio(
         "Navegação",
-        ["Meus Pacientes", "Minhas Referências (PDF/Links)", "Importar do Google Docs"]
+        ["Meus Pacientes", "Caderno de Erros", "Minhas Referências (PDF/Links)", "Importar do Google Docs"]
     )
 
+# --- TELA: CADERNO DE ERROS ---
+if menu == "Caderno de Erros":
+    st.header("Caderno de Erros")
+    st.caption("Registre questões que você errou e gere uma revisão curta, baseada nas referências que fornecer.")
+
+    with st.expander("Adicionar questão errada", expanded=not bool(dados.get("caderno_erros"))):
+        prova = st.text_input("Prova / instituição / ano (opcional)", key="erro_prova")
+        especialidade = st.text_input("Especialidade", key="erro_especialidade")
+        assunto = st.text_input("Assunto", key="erro_assunto")
+        enunciado = st.text_area("Enunciado da questão", height=150, key="erro_enunciado")
+        alternativas = st.text_area(
+            "Alternativas (cole todas, identificando A, B, C...)",
+            height=150,
+            key="erro_alternativas"
+        )
+        col_resp1, col_resp2 = st.columns(2)
+        with col_resp1:
+            resposta_marcada = st.text_input("Alternativa que você marcou", key="erro_marcada")
+        with col_resp2:
+            resposta_correta = st.text_input("Alternativa correta", key="erro_correta")
+
+        referencias_questao = st.text_area(
+            "Referências bibliográficas / links (opcional)",
+            height=90,
+            placeholder="Ex.: Diretriz X, edição/ano, capítulo ou link...",
+            key="erro_referencias"
+        )
+        pdfs_questao = st.file_uploader(
+            "Anexar PDFs de apoio (opcional)",
+            type=["pdf"],
+            accept_multiple_files=True,
+            key="erro_pdfs"
+        )
+
+        if st.button("Salvar questão", type="primary", key="salvar_questao_erro"):
+            if not enunciado.strip() or not alternativas.strip():
+                st.warning("Preencha o enunciado e as alternativas.")
+            else:
+                texto_pdfs = ""
+                nomes_pdfs = []
+                if pdfs_questao:
+                    for pdf in pdfs_questao:
+                        nomes_pdfs.append(pdf.name)
+                        try:
+                            leitor = PdfReader(pdf)
+                            texto_pdfs += f"\n--- PDF: {pdf.name} ---\n"
+                            for pagina in leitor.pages[:30]:
+                                texto_pdfs += (pagina.extract_text() or "") + "\n"
+                        except Exception as e:
+                            st.warning(f"Não foi possível extrair o texto de {pdf.name}: {e}")
+
+                nova_questao = {
+                    "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
+                    "prova": prova.strip(),
+                    "especialidade": especialidade.strip(),
+                    "assunto": assunto.strip(),
+                    "enunciado": enunciado.strip(),
+                    "alternativas": alternativas.strip(),
+                    "resposta_marcada": resposta_marcada.strip(),
+                    "resposta_correta": resposta_correta.strip(),
+                    "referencias": referencias_questao.strip(),
+                    "texto_pdfs": texto_pdfs[:50000],
+                    "nomes_pdfs": nomes_pdfs,
+                    "revisao": ""
+                }
+                dados.setdefault("caderno_erros", []).insert(0, nova_questao)
+                if salvar_dados(dados):
+                    st.success("Questão salva.")
+                    st.rerun()
+
+    st.divider()
+    st.subheader("Questões registradas")
+    questoes_erro = dados.get("caderno_erros", [])
+
+    if not questoes_erro:
+        st.info("Nenhuma questão cadastrada ainda.")
+    else:
+        for questao in questoes_erro:
+            titulo_partes = [
+                questao.get("assunto") or "Questão sem assunto",
+                questao.get("especialidade") or ""
+            ]
+            titulo = " · ".join(p for p in titulo_partes if p)
+            with st.expander(titulo, expanded=False):
+                if questao.get("prova"):
+                    st.caption(questao["prova"])
+                st.markdown("**Enunciado**")
+                st.write(questao.get("enunciado", ""))
+                st.markdown("**Alternativas**")
+                st.text(questao.get("alternativas", ""))
+                c1, c2 = st.columns(2)
+                c1.markdown(f"**Você marcou:** {questao.get('resposta_marcada') or 'Não informado'}")
+                c2.markdown(f"**Correta:** {questao.get('resposta_correta') or 'Não informada'}")
+
+                if questao.get("nomes_pdfs"):
+                    st.caption("PDFs anexados: " + ", ".join(questao["nomes_pdfs"]))
+
+                if st.button("Gerar revisão", key=f"gerar_revisao_erro_{questao['id']}"):
+                    refs_individuais = questao.get("referencias", "").strip()
+                    texto_pdf = questao.get("texto_pdfs", "").strip()
+                    refs_gerais = (dados.get("referencias_texto") or "").strip()
+                    prompt_revisao = f"""
+Você é um professor de medicina ajudando uma estudante a revisar uma questão de prova de residência.
+Faça uma revisão MUITO curta, objetiva e específica desta questão.
+
+REGRAS OBRIGATÓRIAS:
+- Explique brevemente por que a alternativa correta está correta.
+- Explique, separadamente e de forma sucinta, por que CADA uma das demais alternativas está errada.
+- Não acrescente dicas, macetes, pérolas, conclusão, resumo adicional ou seção "para guardar para a prova".
+- Não invente justificativas nem atribua informações às referências sem suporte.
+- Priorize o material fornecido para esta questão. Se ele não sustentar a explicação de alguma alternativa, diga isso claramente.
+- Se a resposta correta não estiver identificada ou houver ambiguidade, sinalize antes de presumir.
+- Use linguagem médica clara e direta.
+
+PROVA: {questao.get('prova', '')}
+ESPECIALIDADE: {questao.get('especialidade', '')}
+ASSUNTO: {questao.get('assunto', '')}
+ENUNCIADO:
+{questao.get('enunciado', '')}
+
+ALTERNATIVAS:
+{questao.get('alternativas', '')}
+
+ALTERNATIVA MARCADA PELA ESTUDANTE: {questao.get('resposta_marcada', '')}
+ALTERNATIVA CORRETA INFORMADA: {questao.get('resposta_correta', '')}
+
+REFERÊNCIAS INFORMADAS PARA ESTA QUESTÃO:
+{refs_individuais[:12000] if refs_individuais else 'Nenhuma referência bibliográfica digitada.'}
+
+TEXTO EXTRAÍDO DOS PDFs ANEXADOS:
+{texto_pdf[:25000] if texto_pdf else 'Nenhum PDF anexado ou texto extraível.'}
+
+BASE GERAL DE REFERÊNCIAS DO CADERNO (complementar):
+{refs_gerais[:8000] if refs_gerais else 'Nenhuma referência geral cadastrada.'}
+
+FORMATO DA RESPOSTA:
+**Alternativa correta — [letra]:** justificativa curta.
+
+**Demais alternativas:**
+- **[letra]:** motivo sucinto de estar incorreta.
+- Repetir para todas as alternativas incorretas.
+"""
+                    with st.spinner("Gerando revisão com base nas referências..."):
+                        revisao = gerar_resposta_gemini(prompt_revisao)
+                    if revisao:
+                        questao["revisao"] = revisao.strip()
+                        if salvar_dados(dados):
+                            st.rerun()
+
+                if questao.get("revisao"):
+                    st.markdown("**Revisão**")
+                    st.markdown(questao["revisao"])
+
+                col_ref, col_del = st.columns([4, 1])
+                with col_ref:
+                    if questao.get("referencias"):
+                        with st.expander("Ver referências desta questão"):
+                            st.text(questao["referencias"])
+                with col_del:
+                    if st.button("Excluir", key=f"excluir_erro_{questao['id']}"):
+                        dados["caderno_erros"] = [
+                            q for q in dados["caderno_erros"]
+                            if q.get("id") != questao["id"]
+                        ]
+                        if salvar_dados(dados):
+                            st.rerun()
+
 # --- TELA 1: REFERÊNCIAS ---
-if menu == "Minhas Referências (PDF/Links)":
+elif menu == "Minhas Referências (PDF/Links)":
     st.header("Base de Referências Científicas")
     st.write("Suba PDFs de diretrizes, livros ou artigos e cole links científicos. Tudo fica salvo no Supabase.")
 
