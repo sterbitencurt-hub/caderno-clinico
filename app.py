@@ -12,18 +12,55 @@ st.set_page_config(page_title="Caderno Clínico", layout="wide")
 
 MODELOS_GEMINI = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
 
-CATEGORIAS_PRESCRICAO = [
-    ("presc_itens_dieta", "Dieta do paciente", "Ex.: Dieta branda, VO, 1.800 kcal/dia"),
-    ("presc_itens_hidratacao", "Hidratação", "Ex.: SF 0,9% 500 mL EV a cada 12h"),
-    ("presc_itens_acessos", "Acessos", "Ex.: CVC subclávia D; acesso venoso periférico funcionante"),
-    ("presc_itens_bh", "Balanço hídrico", "Ex.: Controle rigoroso de balanço hídrico a cada 6h/24h"),
-    ("presc_itens_diurese", "Diurese", "Ex.: Medir débito urinário de hora em hora / 24h (meta >= 0,5 mL/kg/h)"),
-    ("presc_itens_dejeccoes", "Dejeções", "Ex.: Registrar frequência, aspecto e consistência das evacuações"),
-    ("presc_itens_continuos", "Medicamentos contínuos", "Ex.: Losartana 50 mg VO 12/12h"),
-    ("presc_itens_sintomaticos", "Medicamentos sintomáticos", "Ex.: Dipirona 1 g EV até 6/6h se dor ou febre"),
-    ("presc_itens_antimicrobianos", "Antimicrobianos", "Ex.: Piperacilina + tazobactam 4,5 g EV 6/6h (D3)"),
-    ("presc_itens_profilaxias", "Profilaxias", "Ex.: Enoxaparina 40 mg SC 1x/dia; Omeprazol 40 mg VO em jejum"),
+CATEGORIAS_PRESCRICAO_PADRAO = [
+    (
+        "presc_itens_cuidados_gerais",
+        "1. Cuidados gerais e repouso",
+        "Ex.: Repouso no leito com cabeceira elevada a 30°; AVP salinizado; SSVV 6/6h; curativos/sondas/fisioterapia"
+    ),
+    (
+        "presc_itens_dieta",
+        "2. Dieta",
+        "Ex.: Dieta branda, VO / enteral por SNE ou SNG / dieta zero"
+    ),
+    (
+        "presc_itens_hidratacao",
+        "3. Hidratação / expansão (se indicado)",
+        "Ex.: SF 0,9% ou Ringer lactato, 500 mL, EV, correr em 2h (ou 250 mL/h)"
+    ),
+    (
+        "presc_itens_continuos",
+        "4. Medicações de uso contínuo / conciliação",
+        "Ex.: Losartana 50 mg, VO, a cada 12h (ajustar conforme quadro clínico e função renal/hepática)"
+    ),
+    (
+        "presc_itens_ev",
+        "5. Medicações endovenosas (EV)",
+        "Ex.: Piperacilina + tazobactam 4,5 g, diluído em 100 mL SF 0,9%, EV em 30 min, a cada 6h"
+    ),
+    (
+        "presc_itens_vo_outras",
+        "6. Medicações via oral (VO) e outras vias",
+        "Ex.: Omeprazol 40 mg, VO, 1x/dia em jejum; Enoxaparina 40 mg, SC, 1x/dia"
+    ),
+    (
+        "presc_itens_sintomaticos",
+        "7. Sintomáticos / se necessário (SN)",
+        "Ex.: Dipirona 1 g, EV, até de 6/6h se dor ou febre (respeitar dose máxima diária e alergias)"
+    ),
+    (
+        "presc_itens_enfermagem",
+        "8. Cuidados da enfermagem",
+        "Ex.: Controle rigoroso de balanço hídrico e débito urinário (meta >= 0,5 mL/kg/h); mudança de decúbito 2/2h; inspeção de acessos/sondas/curativos"
+    ),
 ]
+
+TITULOS_PRESCRICAO_POR_CHAVE = {
+    chave: titulo for chave, titulo, _ in CATEGORIAS_PRESCRICAO_PADRAO
+}
+PLACEHOLDERS_PRESCRICAO_POR_CHAVE = {
+    chave: ph for chave, _, ph in CATEGORIAS_PRESCRICAO_PADRAO
+}
 
 # --- ESTILO EDITORIAL OFF-WHITE + TIEMPOS FONT (SEM QUEBRAR ÍCONES) ---
 st.markdown(
@@ -132,6 +169,7 @@ st.markdown(
         color: var(--text-ink) !important;
     }
 
+    /* Botões grandes tipo quadrado/card empilhados verticalmente na barra lateral */
     [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
     [data-testid="stSidebar"] .st-key-btn_card_erros button {
         min-height: 5.4rem !important;
@@ -431,51 +469,159 @@ def _texto_para_linhas_itens(texto_legado):
     return linhas
 
 def migrar_prescricao_itens(paciente):
-    legado_combinado = []
-    for f in [paciente.get("presc_acessos_bh", ""), paciente.get("presc_hidratacao_acessos", "")]:
-        legado_combinado.extend(_texto_para_linhas_itens(f))
+    chaves_padrao = [c for c, _, _ in CATEGORIAS_PRESCRICAO_PADRAO]
+    for chave in chaves_padrao:
+        if not isinstance(paciente.get(chave), list):
+            paciente[chave] = []
 
-    if (
-        legado_combinado
-        and not paciente.get("presc_itens_acessos")
-        and not paciente.get("presc_itens_bh")
-        and not paciente.get("presc_itens_diurese")
-        and not paciente.get("presc_itens_dejeccoes")
-    ):
-        paciente["presc_itens_acessos"] = legado_combinado
+    if not paciente.get("presc_itens_cuidados_gerais") and (paciente.get("presc_cuidados_gerais") or "").strip():
+        paciente["presc_itens_cuidados_gerais"] = _texto_para_linhas_itens(paciente.get("presc_cuidados_gerais", ""))
 
-    mapeamento_legado = {
-        "presc_itens_dieta": [paciente.get("presc_dieta", "")],
-        "presc_itens_hidratacao": [paciente.get("presc_hidratacao", "")],
-        "presc_itens_acessos": [],
-        "presc_itens_bh": [],
-        "presc_itens_diurese": [],
-        "presc_itens_dejeccoes": [],
-        "presc_itens_continuos": [paciente.get("presc_med_continuos", ""), paciente.get("presc_medicamentos", "")],
-        "presc_itens_sintomaticos": [paciente.get("presc_med_sintomaticos", "")],
-        "presc_itens_antimicrobianos": [paciente.get("presc_antimicrobianos", "")],
-        "presc_itens_profilaxias": [paciente.get("presc_profilaxias", "")],
-    }
-    for chave_lista, fontes in mapeamento_legado.items():
-        if not isinstance(paciente.get(chave_lista), list):
-            paciente[chave_lista] = []
-        if not paciente[chave_lista] and fontes:
-            acumulado = []
-            for f in fontes:
-                acumulado.extend(_texto_para_linhas_itens(f))
-            paciente[chave_lista] = acumulado
+    if not paciente.get("presc_itens_dieta") and (paciente.get("presc_dieta") or "").strip():
+        paciente["presc_itens_dieta"] = _texto_para_linhas_itens(paciente.get("presc_dieta", ""))
+
+    if not paciente.get("presc_itens_hidratacao") and (paciente.get("presc_hidratacao") or "").strip():
+        paciente["presc_itens_hidratacao"] = _texto_para_linhas_itens(paciente.get("presc_hidratacao", ""))
+
+    if not paciente.get("presc_itens_continuos"):
+        cont_acum = []
+        for f in [paciente.get("presc_med_continuos", ""), paciente.get("presc_medicamentos", "")]:
+            cont_acum.extend(_texto_para_linhas_itens(f))
+        if cont_acum:
+            paciente["presc_itens_continuos"] = cont_acum
+
+    if not paciente.get("presc_itens_ev"):
+        ev_acum = []
+        for f in [paciente.get("presc_antimicrobianos", ""), paciente.get("presc_med_ev", "")]:
+            ev_acum.extend(_texto_para_linhas_itens(f))
+        if ev_acum:
+            paciente["presc_itens_ev"] = ev_acum
+
+    if not paciente.get("presc_itens_vo_outras"):
+        vo_acum = []
+        for f in [paciente.get("presc_profilaxias", ""), paciente.get("presc_med_vo", "")]:
+            vo_acum.extend(_texto_para_linhas_itens(f))
+        if vo_acum:
+            paciente["presc_itens_vo_outras"] = vo_acum
+
+    if not paciente.get("presc_itens_sintomaticos") and (paciente.get("presc_med_sintomaticos") or "").strip():
+        paciente["presc_itens_sintomaticos"] = _texto_para_linhas_itens(paciente.get("presc_med_sintomaticos", ""))
+
+    if not paciente.get("presc_itens_enfermagem"):
+        enf_acum = []
+        for chave_antiga in [
+            "presc_itens_acessos",
+            "presc_itens_bh",
+            "presc_itens_diurese",
+            "presc_itens_dejeccoes",
+        ]:
+            if isinstance(paciente.get(chave_antiga), list):
+                enf_acum.extend([str(x).strip() for x in paciente[chave_antiga] if str(x).strip()])
+        for campo_antigo in ["presc_acessos_bh", "presc_hidratacao_acessos", "presc_enfermagem"]:
+            if (paciente.get(campo_antigo) or "").strip():
+                enf_acum.extend(_texto_para_linhas_itens(paciente.get(campo_antigo", "")))
+        if enf_acum:
+            paciente["presc_itens_enfermagem"] = enf_acum
+
+    ordem_atual = paciente.get("presc_ordem_topicos")
+    if not isinstance(ordem_atual, list) or not ordem_atual:
+        paciente["presc_ordem_topicos"] = list(chaves_padrao)
+    else:
+        limpa_ordem = [k for k in ordem_atual if k in TITULOS_PRESCRICAO_POR_CHAVE]
+        for k in chaves_padrao:
+            if k not in limpa_ordem:
+                limpa_ordem.append(k)
+        paciente["presc_ordem_topicos"] = limpa_ordem
+
+    if not isinstance(paciente.get("presc_cabecalho"), dict):
+        paciente["presc_cabecalho"] = {
+            "nome_completo": paciente.get("identificacao", ""),
+            "prontuario": "",
+            "nascimento_idade": "",
+            "unidade_leito": f"{paciente.get('rodizio', '')} - {paciente.get('subrodizio', '')}".strip(" -"),
+            "data_internacao": "",
+            "peso": "",
+            "alergias": "Sem alergias conhecidas",
+            "data_hora_prescricao": datetime.now().strftime("%d/%m/%Y – %H:%M"),
+        }
+
+def _limpar_item_prescricao(texto):
+    s = re.sub(r"^\s*(?:•|-|\*|\d+[.)])\s*", "", str(texto or "")).strip()
+    s = re.sub(r"\s{2,}", " ", s)
+    if s and s[-1] not in ".!?":
+        s += "."
+    return s
+
+def _formatar_cabecalho_markdown(cab):
+    if not isinstance(cab, dict):
+        return ""
+    nome = (cab.get("nome_completo") or "").strip()
+    pront = (cab.get("prontuario") or "").strip()
+    nasc_id = (cab.get("nascimento_idade") or "").strip()
+    unid_leito = (cab.get("unidade_leito") or "").strip()
+    dt_int = (cab.get("data_internacao") or "").strip()
+    peso = (cab.get("peso") or "").strip()
+    alergias = (cab.get("alergias") or "").strip()
+    dt_hr = (cab.get("data_hora_prescricao") or "").strip()
+
+    tem_algo = any([nome, pront, nasc_id, unid_leito, dt_int, peso, alergias, dt_hr])
+    if not tem_algo:
+        return ""
+
+    linhas = [
+        "**IDENTIFICAÇÃO DO PACIENTE**",
+        f"- **Nome completo:** {nome or '—'} | **Registro / Prontuário:** {pront or '—'} | **Data de nascimento / Idade:** {nasc_id or '—'}",
+        f"- **Unidade / Enfermaria / Leito:** {unid_leito or '—'} | **Data de internação:** {dt_int or '—'}",
+        f"- **Peso:** {peso or '—'} | **Alergias:** {alergias or '—'}",
+        f"- **Data e hora da prescrição:** {dt_hr or '—'}",
+    ]
+    return "\n".join(linhas)
+
+def _formatar_cabecalho_texto(cab):
+    if not isinstance(cab, dict):
+        return ""
+    nome = (cab.get("nome_completo") or "").strip()
+    pront = (cab.get("prontuario") or "").strip()
+    nasc_id = (cab.get("nascimento_idade") or "").strip()
+    unid_leito = (cab.get("unidade_leito") or "").strip()
+    dt_int = (cab.get("data_internacao") or "").strip()
+    peso = (cab.get("peso") or "").strip()
+    alergias = (cab.get("alergias") or "").strip()
+    dt_hr = (cab.get("data_hora_prescricao") or "").strip()
+
+    if not any([nome, pront, nasc_id, unid_leito, dt_int, peso, alergias, dt_hr]):
+        return ""
+
+    return "\n".join([
+        "IDENTIFICAÇÃO DO PACIENTE",
+        f"- Nome completo: {nome or '—'} | Registro / Prontuário: {pront or '—'} | Data de nascimento / Idade: {nasc_id or '—'}",
+        f"- Unidade / Enfermaria / Leito: {unid_leito or '—'} | Data de internação: {dt_int or '—'}",
+        f"- Peso: {peso or '—'} | Alergias: {alergias or '—'}",
+        f"- Data e hora da prescrição: {dt_hr or '—'}",
+    ])
 
 def montar_modelo_prescricao(paciente):
     migrar_prescricao_itens(paciente)
     blocos_md = []
     blocos_texto = []
-    for chave_lista, titulo, _ in CATEGORIAS_PRESCRICAO:
-        itens = [str(x).strip() for x in paciente.get(chave_lista, []) if str(x).strip()]
-        if itens:
-            linhas_md = "\n".join(f"- {item}" for item in itens)
+
+    cab_md = _formatar_cabecalho_markdown(paciente.get("presc_cabecalho"))
+    cab_txt = _formatar_cabecalho_texto(paciente.get("presc_cabecalho"))
+    if cab_md:
+        blocos_md.append(cab_md)
+    if cab_txt:
+        blocos_texto.append(cab_txt)
+
+    for chave_lista in paciente.get("presc_ordem_topicos", []):
+        titulo = TITULOS_PRESCRICAO_POR_CHAVE.get(chave_lista, formatar_rotulo(chave_lista))
+        itens_brutos = [str(x).strip() for x in paciente.get(chave_lista, []) if str(x).strip()]
+        if itens_brutos:
+            itens_limpos = [_limpar_item_prescricao(x) for x in itens_brutos]
+            linhas_md = "\n".join(f"- {item}" for item in itens_limpos)
             blocos_md.append(f"**{titulo}**\n{linhas_md}")
-            linhas_txt = "\n".join(f"  - {item}" for item in itens)
-            blocos_texto.append(f"{titulo.upper()}:\n{linhas_txt}")
+            linhas_txt = "\n".join(f"  - {item}" for item in itens_limpos)
+            blocos_texto.append(f"{titulo}:\n{linhas_txt}")
+
     return "\n\n".join(blocos_md), "\n\n".join(blocos_texto)
 
 def combinar_prescricao_para_analise(paciente):
@@ -1158,11 +1304,104 @@ def renderizar_prontuario_paciente(paciente, dados):
                             st.rerun()
 
     with aba4:
-        st.markdown("### Prescrição por Caixinhas")
-        st.markdown('<p class="muted-note">Adicione caixinhas individuais em cada tópico. Ao clicar em Salvar Prescrição, o modelo consolidado é gerado automaticamente.</p>', unsafe_allow_html=True)
+        migrar_prescricao_itens(paciente)
+        st.markdown("### Prescrição Médica e Cuidados da Enfermagem")
+        st.markdown(
+            '<p class="muted-note">Preencha os itens em cada bloco, mova os tópicos para cima ou para baixo com ↑ / ↓ e clique em Salvar Prescrição para gerar o modelo organizado.</p>',
+            unsafe_allow_html=True
+        )
 
-        for chave_lista, titulo_sec, placeholder_sec in CATEGORIAS_PRESCRICAO:
+        with st.expander("Identificação do Paciente (Cabeçalho da Prescrição)", expanded=False):
+            cab = paciente["presc_cabecalho"]
+            c_id1, c_id2 = st.columns(2)
+            with c_id1:
+                cab["nome_completo"] = st.text_input(
+                    "Nome completo",
+                    value=cab.get("nome_completo", ""),
+                    key=f"cab_nome_{paciente['id']}"
+                )
+                cab["prontuario"] = st.text_input(
+                    "Registro / Prontuário",
+                    value=cab.get("prontuario", ""),
+                    key=f"cab_pront_{paciente['id']}"
+                )
+                cab["nascimento_idade"] = st.text_input(
+                    "Data de nascimento / Idade",
+                    value=cab.get("nascimento_idade", ""),
+                    placeholder="Ex.: 12/05/1968 · 58 anos",
+                    key=f"cab_nasc_{paciente['id']}"
+                )
+                cab["unidade_leito"] = st.text_input(
+                    "Unidade / Enfermaria / Leito",
+                    value=cab.get("unidade_leito", ""),
+                    placeholder="Ex.: Enfermaria 2A · Leito 07",
+                    key=f"cab_unid_{paciente['id']}"
+                )
+            with c_id2:
+                cab["data_internacao"] = st.text_input(
+                    "Data de internação",
+                    value=cab.get("data_internacao", ""),
+                    placeholder="Ex.: 10/12/2026",
+                    key=f"cab_int_{paciente['id']}"
+                )
+                cab["peso"] = st.text_input(
+                    "Peso",
+                    value=cab.get("peso", ""),
+                    placeholder="Ex.: 72 kg",
+                    key=f"cab_peso_{paciente['id']}"
+                )
+                cab["alergias"] = st.text_input(
+                    "Alergias",
+                    value=cab.get("alergias", "Sem alergias conhecidas"),
+                    key=f"cab_alerg_{paciente['id']}"
+                )
+                cab["data_hora_prescricao"] = st.text_input(
+                    "Data e hora da prescrição",
+                    value=cab.get("data_hora_prescricao", ""),
+                    placeholder="Ex.: 15/12/2026 – 08:00",
+                    key=f"cab_dthr_{paciente['id']}"
+                )
+
+        ordem_topicos = paciente["presc_ordem_topicos"]
+        for pos_sec, chave_lista in enumerate(ordem_topicos):
+            titulo_sec = TITULOS_PRESCRICAO_POR_CHAVE.get(chave_lista, formatar_rotulo(chave_lista))
+            placeholder_sec = PLACEHOLDERS_PRESCRICAO_POR_CHAVE.get(chave_lista, "")
+
             with st.expander(titulo_sec, expanded=True):
+                c_ord1, c_ord2, c_ord3 = st.columns([4.8, 1, 1])
+                with c_ord1:
+                    st.caption(placeholder_sec)
+                with c_ord2:
+                    if st.button(
+                        "↑ Subir",
+                        key=f"subir_top_{paciente['id']}_{chave_lista}",
+                        disabled=(pos_sec == 0),
+                        use_container_width=True
+                    ):
+                        ordem_topicos[pos_sec - 1], ordem_topicos[pos_sec] = (
+                            ordem_topicos[pos_sec],
+                            ordem_topicos[pos_sec - 1],
+                        )
+                        _, txt_mod = montar_modelo_prescricao(paciente)
+                        paciente["prescricao_modelo"] = txt_mod
+                        if salvar_dados(dados):
+                            st.rerun()
+                with c_ord3:
+                    if st.button(
+                        "↓ Descer",
+                        key=f"descer_top_{paciente['id']}_{chave_lista}",
+                        disabled=(pos_sec == len(ordem_topicos) - 1),
+                        use_container_width=True
+                    ):
+                        ordem_topicos[pos_sec + 1], ordem_topicos[pos_sec] = (
+                            ordem_topicos[pos_sec],
+                            ordem_topicos[pos_sec + 1],
+                        )
+                        _, txt_mod = montar_modelo_prescricao(paciente)
+                        paciente["prescricao_modelo"] = txt_mod
+                        if salvar_dados(dados):
+                            st.rerun()
+
                 itens_atuais = paciente.get(chave_lista, [])
                 if not itens_atuais:
                     st.markdown('<p class="muted-note">Nenhum item adicionado neste tópico ainda.</p>', unsafe_allow_html=True)
@@ -1186,20 +1425,44 @@ def renderizar_prontuario_paciente(paciente, dados):
                                 if salvar_dados(dados):
                                     st.rerun()
 
-                if st.button(f"+ Adicionar mais ({titulo_sec})", key=f"add_box_{paciente['id']}_{chave_lista}"):
+                if st.button(f"+ Adicionar item ({titulo_sec})", key=f"add_box_{paciente['id']}_{chave_lista}"):
                     paciente[chave_lista].append("")
                     if salvar_dados(dados):
                         st.rerun()
 
-        col_pb1, col_pb2, col_pb3 = st.columns([1.3, 1.7, 1.2])
+        col_pb1, col_pb2, col_pb3, col_pb4 = st.columns([1.2, 1.5, 1.6, 1.1])
         with col_pb1:
-            if st.button("Salvar Prescrição", key=f"btn_save_presc_{paciente['id']}"):
+            if st.button("Salvar Prescrição", type="primary", key=f"btn_save_presc_{paciente['id']}"):
                 _, txt_mod = montar_modelo_prescricao(paciente)
                 paciente["prescricao_modelo"] = txt_mod
                 if salvar_dados(dados):
-                    st.success("Prescrição salva e modelo gerado.")
+                    st.success("Prescrição salva e modelo organizado.")
                     st.rerun()
         with col_pb2:
+            if st.button("Organizar modelo (IA)", key=f"btn_org_presc_{paciente['id']}"):
+                presc_atual = combinar_prescricao_para_analise(paciente)
+                if not presc_atual:
+                    st.warning("Adicione itens à prescrição antes de organizar o modelo.")
+                else:
+                    with st.spinner("Organizando e padronizando o modelo da prescrição..."):
+                        prompt_org_presc = f"""
+                        Organize e padronize o texto da prescrição médica e cuidados de enfermagem abaixo para ficar limpo, legível e bem estruturado em Markdown, respeitando rigorosamente a ordem dos tópicos e todos os fármacos, doses, diluições, vias, intervalos, volumes e cuidados informados.
+
+                        REGRAS:
+                        - Não invente medicamentos, doses, diluições ou condutas que não estejam no texto original.
+                        - Corrija abreviações confusas ou espaços/pontuação solta apenas para melhorar a clareza de leitura (ex.: padronizando separadores com " — " ou ", " de forma consistente).
+                        - Mantenha a identificação do paciente no topo (se presente) e cada tópico numerado como seção em negrito com marcadores "- " nos itens.
+
+                        PRESCRIÇÃO ORIGINAL:
+                        {presc_atual}
+                        """
+                        res_org = gerar_resposta_gemini(prompt_org_presc)
+                        if res_org:
+                            paciente["prescricao_modelo"] = res_org.strip()
+                            if salvar_dados(dados):
+                                st.success("Modelo da prescrição organizado.")
+                                st.rerun()
+        with col_pb3:
             if st.button("Por que foi prescrito? (Referências)", key=f"btn_just_presc_{paciente['id']}"):
                 presc_txt = combinar_prescricao_para_analise(paciente)
                 if not presc_txt:
@@ -1225,7 +1488,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                             paciente["justificativa_prescricao"] = res_just.strip()
                             salvar_dados(dados)
                             st.rerun()
-        with col_pb3:
+        with col_pb4:
             conf_presc_key = f"conf_limp_presc_{paciente['id']}"
             if not st.session_state.get(conf_presc_key):
                 if st.button("Apagar Prescrição", key=f"btn_limp_presc_{paciente['id']}"):
@@ -1233,8 +1496,9 @@ def renderizar_prontuario_paciente(paciente, dados):
                     st.rerun()
             else:
                 if st.button("Confirmar Apagar", key=f"btn_conf_limp_presc_{paciente['id']}"):
-                    for chave_lista, _, _ in CATEGORIAS_PRESCRICAO:
-                        paciente[chave_lista] = []
+                    for chave_lista in CATEGORIAS_PRESCRICAO_PADRAO:
+                        paciente[chave_lista[0]] = []
+                    paciente["presc_ordem_topicos"] = [c for c, _, _ in CATEGORIAS_PRESCRICAO_PADRAO]
                     paciente["prescricao"] = ""
                     paciente["prescricao_modelo"] = ""
                     paciente["justificativa_prescricao"] = ""
@@ -1252,15 +1516,12 @@ def renderizar_prontuario_paciente(paciente, dados):
                 st.markdown(paciente["justificativa_prescricao"])
 
         md_modelo, _ = montar_modelo_prescricao(paciente)
-        if md_modelo or (paciente.get("prescricao_modelo") or "").strip():
+        modelo_salvo = (paciente.get("prescricao_modelo") or "").strip()
+        if md_modelo or modelo_salvo:
             st.divider()
             st.markdown("### Modelo da Prescrição")
-            st.markdown('<div class="modelo-prescricao-box">', unsafe_allow_html=True)
-            if md_modelo:
-                st.markdown(md_modelo)
-            else:
-                st.markdown(paciente["prescricao_modelo"].replace("\n", "  \n"))
-            st.markdown("</div>", unsafe_allow_html=True)
+            with st.container(border=True):
+                st.markdown(md_modelo if md_modelo else modelo_salvo)
 
     with aba5:
         paciente["procedimentos"] = st.text_area(
@@ -1316,7 +1577,7 @@ def renderizar_prontuario_paciente(paciente, dados):
 - Resumo Executivo
 - Raciocínio Diagnóstico e Diagnósticos Diferenciais
 - Fisiopatologia e Correlação com Exames, Gasometrias e Culturas
-- Racional Terapêutico (Dieta, Hidratação, Acessos, Balanço Hídrico, Diurese, Dejeções, Medicamentos Contínuos/Sintomáticos/Antimicrobianos, Profilaxias)
+- Racional Terapêutico (Cuidados Gerais e Repouso, Dieta, Hidratação/Expansão, Medicações de Uso Contínuo, Medicações EV, Medicações VO/Outras Vias, Sintomáticos/SN, Cuidados da Enfermagem)
 - Pontos-Chave para Estudo / Prova
 
                 ADMISSÃO: {paciente.get('admissao', '')}
@@ -1924,16 +2185,14 @@ elif menu == "Importar do Google Docs":
                             "exames_culturas": "",
                             "prescricao": "",
                             "prescricao_modelo": "",
+                            "presc_itens_cuidados_gerais": [],
                             "presc_itens_dieta": [],
                             "presc_itens_hidratacao": [],
-                            "presc_itens_acessos": [],
-                            "presc_itens_bh": [],
-                            "presc_itens_diurese": [],
-                            "presc_itens_dejeccoes": [],
                             "presc_itens_continuos": _texto_para_linhas_itens(formatar_campo_clinico(estruturado.get("prescricao", ""))),
+                            "presc_itens_ev": [],
+                            "presc_itens_vo_outras": [],
                             "presc_itens_sintomaticos": [],
-                            "presc_itens_antimicrobianos": [],
-                            "presc_itens_profilaxias": [],
+                            "presc_itens_enfermagem": [],
                             "procedimentos": formatar_campo_clinico(estruturado.get("procedimentos", "")),
                             "fotos": [],
                             "sintese": "",
@@ -1982,16 +2241,14 @@ else:
                     "exames_culturas": "",
                     "prescricao": "",
                     "prescricao_modelo": "",
+                    "presc_itens_cuidados_gerais": [],
                     "presc_itens_dieta": [],
                     "presc_itens_hidratacao": [],
-                    "presc_itens_acessos": [],
-                    "presc_itens_bh": [],
-                    "presc_itens_diurese": [],
-                    "presc_itens_dejeccoes": [],
                     "presc_itens_continuos": [],
+                    "presc_itens_ev": [],
+                    "presc_itens_vo_outras": [],
                     "presc_itens_sintomaticos": [],
-                    "presc_itens_antimicrobianos": [],
-                    "presc_itens_profilaxias": [],
+                    "presc_itens_enfermagem": [],
                     "procedimentos": "",
                     "fotos": [],
                     "sintese": "",
