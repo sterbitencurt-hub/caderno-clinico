@@ -62,6 +62,19 @@ PLACEHOLDERS_PRESCRICAO_POR_CHAVE = {
     chave: ph for chave, _, ph in CATEGORIAS_PRESCRICAO_PADRAO
 }
 
+# --- FONTES DO SISTEMA (BASE RENAME / SUS E BOAS PRÁTICAS) ---
+FONTES_DO_SISTEMA = """
+[FONTE DO SISTEMA — RENAME / SUS — DIRETRIZES DE APOIO POSOLÓGICO E DISPONIBILIDADE]
+- Finalidade: Apoiar conferência de disponibilidade no SUS (Relação Nacional de Medicamentos Essenciais - RENAME), vias de administração, apresentações usuais e alertas posológicos básicos.
+- Regra crítica de uso: A RENAME define a relação de medicamentos essenciais do SUS e orientações gerais, mas doses, ajustes para função renal/hepática, diluições institucionais, alergias e protocolos locais devem SEMPRE ser conferidos no PDF da RENAME anexado, em PCDTs vigentes e na prescrição/protocolo do serviço.
+- Exemplos frequentes na atenção hospitalar / SUS (conferir apresentação e dose no PDF anexado):
+  * Antimicrobianos comuns: ceftriaxona (EV/IM), ampicilina + sulbactam (EV), piperacilina + tazobactam (EV), metronidazol (EV/VO), ciprofloxacino (VO/EV), claritromicina / azitromicina (VO), vancomicina (EV — monitorar função renal/nível sérico conforme protocolo).
+  * Analgésicos / antitérmicos / anti-inflamatórios: dipirona (VO/EV), paracetamol (VO), ibuprofeno (VO), morfina / tramadol (conforme protocolo e analgesia escalonada).
+  * Profilaxias e gastroproteção: omeprazol (VO/EV), enoxaparina / heparina não fracionada (SC — avaliar risco de sangramento e clearance de creatinina).
+  * Cardiovasculares / metabólicos / respiratórios: losartana, anlodipino, hidroclorotiazida, furosemida (VO/EV), metformina (atenção a IR/sepse/contraste), insulina regular e NPH (SC/EV conforme protocolo), salbutamol / corticoide sistêmico (inalatório/VO/EV conforme diretriz).
+  * Hidratação e eletrólitos: soro fisiológico 0,9%, ringer lactato, cloreto de potássio, gluconato de cálcio (corrigir conforme distúrbio eletrolítico e monitorização).
+""".strip()
+
 # --- ESTILO EDITORIAL OFF-WHITE + TIEMPOS FONT (SEM QUEBRAR ÍCONES) ---
 st.markdown(
     """
@@ -267,6 +280,7 @@ def estrutura_vazia():
     return {
         "pacientes": [],
         "referencias_texto": "",
+        "usar_fontes_sistema": True,
         "caderno_erros": [],
         "registro_provas": [],
         "estrutura_subrodizios": mesclar_estrutura(None)
@@ -642,9 +656,39 @@ def combinar_exames_para_analise(paciente):
         partes.append(f"OUTROS EXAMES / INTERCONSULTAS:\n{paciente['exames'].strip()}")
     return "\n\n".join(partes)
 
+def obter_fontes_combinadas(dados, incluir_sistema=None, limite_chars=18000):
+    if incluir_sistema is None:
+        incluir_sistema = bool(dados.get("usar_fontes_sistema", True))
+    blocos = []
+    if incluir_sistema and FONTES_DO_SISTEMA.strip():
+        blocos.append(FONTES_DO_SISTEMA.strip())
+    refs_usuario = (dados.get("referencias_texto") or "").strip()
+    if refs_usuario:
+        blocos.append(f"[REFERÊNCIAS E PDFs ANEXADOS PELA USUÁRIA — INCLUINDO RENAME / DIRETRIZES]\n{refs_usuario}")
+    if not blocos:
+        return "Nenhuma fonte ou referência cadastrada."
+    texto_final = "\n\n".join(blocos)
+    return texto_final[:limite_chars]
+
+def extrair_texto_pdf(arquivo_pdf, max_paginas=120, max_chars=80000):
+    leitor = PdfReader(arquivo_pdf)
+    total_paginas = len(leitor.pages)
+    partes = []
+    chars_acum = 0
+    for idx in range(min(total_paginas, max_paginas)):
+        txt_pag = leitor.pages[idx].extract_text() or ""
+        if txt_pag.strip():
+            bloco = f"[Pág. {idx + 1}]\n{txt_pag.strip()}\n"
+            partes.append(bloco)
+            chars_acum += len(bloco)
+            if chars_acum >= max_chars:
+                break
+    return "\n".join(partes)[:max_chars], total_paginas
+
 def normalizar_dados(dados):
     dados.setdefault("pacientes", [])
     dados.setdefault("referencias_texto", "")
+    dados.setdefault("usar_fontes_sistema", True)
     dados.setdefault("caderno_erros", [])
     dados.setdefault("registro_provas", [])
     dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
@@ -757,17 +801,18 @@ def gerar_resposta_gemini(prompt):
     st.error(f"Erro ao consultar o Gemini: {ultimo_erro}")
     return None
 
-def atualizar_resumo_soap(paciente, referencias_texto):
+def atualizar_resumo_soap(paciente, dados):
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=15000)
     prompt_soap = f"""
     Elabore um resumo clínico conciso, claro e organizado no formato **SOAP** (Subjetivo, Objetivo, Avaliação, Plano) para o paciente abaixo, incorporando a admissão e as evoluções mais recentes.
-    Utilize as referências científicas fornecidas quando relevante para embasar Avaliação e Plano.
+    Utilize as fontes do sistema e referências científicas fornecidas quando relevante para embasar Avaliação e Plano.
 
     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
     ADMISSÃO: {paciente.get('admissao', '')}
     EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
     EXAMES / GASOMETRIAS / CULTURAS: {combinar_exames_para_analise(paciente)}
     PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
-    REFERÊNCIAS: {referencias_texto[:12000]}
+    FONTES E REFERÊNCIAS: {fontes_txt}
     """
     res = gerar_resposta_gemini(prompt_soap)
     if res:
@@ -852,7 +897,7 @@ def renderizar_prontuario_paciente(paciente, dados):
         with c_soap_btn:
             if st.button("Atualizar SOAP", key=f"btn_upd_soap_{paciente['id']}"):
                 with st.spinner("Atualizando resumo SOAP..."):
-                    if atualizar_resumo_soap(paciente, dados.get("referencias_texto", "")):
+                    if atualizar_resumo_soap(paciente, dados):
                         st.session_state[soap_min_key] = False
                         if salvar_dados(dados):
                             st.rerun()
@@ -887,25 +932,26 @@ def renderizar_prontuario_paciente(paciente, dados):
                 st.success("Admissão salva no Supabase.")
 
         st.divider()
-        st.markdown("### Interpretação do Caso com as Referências Salvas")
+        st.markdown("### Interpretação do Caso com Fontes do Sistema e Referências")
         interp_min_key = f"interp_minimizada_{paciente['id']}"
         st.session_state.setdefault(interp_min_key, False)
 
         c_int1, c_int2 = st.columns([2.1, 1.3])
         with c_int1:
-            if st.button("Interpretar Caso com Referências", key=f"btn_interp_caso_{paciente['id']}"):
-                with st.spinner("Correlacionando admissão, evoluções e referências..."):
+            if st.button("Interpretar Caso com Fontes e Referências", key=f"btn_interp_caso_{paciente['id']}"):
+                with st.spinner("Correlacionando admissão, evoluções, fontes do sistema e referências..."):
+                    fontes_caso = obter_fontes_combinadas(dados, limite_chars=18000)
                     prompt_caso = f"""
                     Atue como preceptor clínico de medicina interna/cirurgia.
                     Analise o caso clínico abaixo correlacionando admissão e evoluções.
-                    Priorize e utilize ativamente as REFERÊNCIAS científicas fornecidas pela usuária, citando a fonte quando aplicável e sinalizando pontos de atenção ou dados faltantes.
+                    Utilize ativamente as FONTES DO SISTEMA (incluindo orientações RENAME/SUS quando aplicáveis) e as REFERÊNCIAS da usuária, citando a fonte quando aplicável e sinalizando pontos de atenção ou dados faltantes.
 
                     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
                     ADMISSÃO: {paciente.get('admissao', '')}
                     EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
                     EXAMES: {combinar_exames_para_analise(paciente)}
                     PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
-                    REFERÊNCIAS DA USUÁRIA: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                    FONTES DO SISTEMA E REFERÊNCIAS: {fontes_caso}
                     """
                     res_caso = gerar_resposta_gemini(prompt_caso)
                     if res_caso:
@@ -973,7 +1019,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                 salvou_evo = salvar_dados(dados)
                 soap_ok = False
                 with st.spinner("Atualizando resumo SOAP..."):
-                    soap_ok = atualizar_resumo_soap(paciente, dados.get("referencias_texto", ""))
+                    soap_ok = atualizar_resumo_soap(paciente, dados)
                 if soap_ok:
                     st.session_state[soap_min_key] = False
                     salvar_dados(dados)
@@ -1050,13 +1096,14 @@ def renderizar_prontuario_paciente(paciente, dados):
         if st.button("Gerar Resumo Organizado das Evoluções", key=f"btn_res_evo_{paciente['id']}"):
             if paciente.get("evolucao_livre", "").strip():
                 with st.spinner("Organizando resumo das evoluções..."):
+                    fontes_evo = obter_fontes_combinadas(dados, limite_chars=14000)
                     prompt_res_evo = f"""
                     Organize e resuma de forma clara, objetiva e cronológica (em tópicos limpos, sem JSON bruto) as evoluções abaixo deste paciente.
-                    Destaque evolução clínica, dispositivos/suporte, intercorrências e condutas/pendências, apoiando-se nas referências da usuária quando relevante.
+                    Destaque evolução clínica, dispositivos/suporte, intercorrências e condutas/pendências, apoiando-se nas fontes do sistema e referências quando relevante.
 
                     ADMISSÃO (contexto): {paciente.get('admissao', '')}
                     EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
-                    REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:12000]}
+                    FONTES E REFERÊNCIAS: {fontes_evo}
                     """
                     res_evo = gerar_resposta_gemini(prompt_res_evo)
                     if res_evo:
@@ -1154,19 +1201,20 @@ def renderizar_prontuario_paciente(paciente, dados):
                 if salvar_dados(dados):
                     st.success("Exames salvos no Supabase.")
         with col_ex_b2:
-            if st.button("Interpretar Exames com Referências", key=f"btn_interp_exames_{paciente['id']}"):
+            if st.button("Interpretar Exames com Fontes e Referências", key=f"btn_interp_exames_{paciente['id']}"):
                 with st.spinner("Interpretando gasometrias, exames laboratoriais, culturas e interconsultas..."):
+                    fontes_ex = obter_fontes_combinadas(dados, limite_chars=16000)
                     prompt_exame = f"""
                     Atue como preceptor clínico. Interprete separadamente:
                     1. GASOMETRIAS (respeitando se são arteriais ou venosas)
                     2. EXAMES LABORATORIAIS
                     3. CULTURAS & HEMOCULTURAS E RESULTADOS
                     4. INTERCONSULTAS / IMAGEM / OUTROS EXAMES
-                    Correlacione com o quadro clínico, priorize as referências fornecidas e cite a fonte quando aplicável.
+                    Correlacione com o quadro clínico, utilize as fontes do sistema e referências fornecidas e cite a fonte quando aplicável.
 
                     QUADRO CLÍNICO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
                     REGISTROS: {combinar_exames_para_analise(paciente)}
-                    REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                    FONTES E REFERÊNCIAS: {fontes_ex}
                     """
                     res_exame = gerar_resposta_gemini(prompt_exame)
                     if res_exame:
@@ -1307,9 +1355,109 @@ def renderizar_prontuario_paciente(paciente, dados):
         migrar_prescricao_itens(paciente)
         st.markdown("### Prescrição Médica e Cuidados da Enfermagem")
         st.markdown(
-            '<p class="muted-note">Preencha os itens em cada bloco, mova os tópicos para cima ou para baixo com ↑ / ↓ e clique em Salvar Prescrição para gerar o modelo organizado.</p>',
+            '<p class="muted-note">Preencha os itens em cada bloco, extraia de um PDF anexado, mova os tópicos com ↑ / ↓ e clique em Salvar Prescrição.</p>',
             unsafe_allow_html=True
         )
+
+        with st.expander("Extrair prescrição de um PDF anexado", expanded=False):
+            st.caption("Anexe um PDF (ex.: prescrição anterior, receita, guia de transferência ou evolução com prescrição) para distribuir os itens nos blocos.")
+            pdf_presc_anexo = st.file_uploader(
+                "Anexar PDF da prescrição do paciente",
+                type=["pdf"],
+                accept_multiple_files=False,
+                key=f"pdf_presc_{paciente['id']}"
+            )
+            modo_fusao_pdf = st.radio(
+                "Como aplicar os itens extraídos do PDF:",
+                ["Acrescentar aos itens existentes", "Substituir os itens atuais por categoria"],
+                horizontal=True,
+                key=f"modo_fusao_pdf_{paciente['id']}"
+            )
+            if st.button("Extrair Prescrição do PDF", key=f"btn_ext_pdf_presc_{paciente['id']}"):
+                if not pdf_presc_anexo:
+                    st.warning("Selecione um arquivo PDF primeiro.")
+                else:
+                    try:
+                        texto_pdf_presc, total_pags_p = extrair_texto_pdf(pdf_presc_anexo, max_paginas=40, max_chars=45000)
+                    except Exception as e:
+                        st.error(f"Não foi possível ler o PDF: {e}")
+                        texto_pdf_presc, total_pags_p = "", 0
+
+                    if not texto_pdf_presc.strip():
+                        st.warning("Não foi possível extrair texto legível deste PDF (pode ser um PDF escaneado/imagem).")
+                    else:
+                        with st.spinner(f"Extraindo prescrição ({total_pags_p} pág. no PDF)..."):
+                            fontes_apoio_p = obter_fontes_combinadas(dados, limite_chars=8000)
+                            prompt_ext_presc = f"""
+                            Você é um assistente clínico organizando a prescrição médica de um paciente a partir de um PDF anexado.
+                            Extraia APENAS os itens de prescrição e cuidados presentes no texto do PDF, sem inventar medicamentos ou doses.
+                            Se houver fontes/posologias de referência (como RENAME), use apenas para conferir grafia/apresentação/via quando já estiver sugerido no PDF, sem adicionar fármacos não prescritos.
+
+                            Retorne APENAS um JSON válido com estas chaves:
+                            {{
+                              "cabecalho": {{
+                                "nome_completo": "",
+                                "prontuario": "",
+                                "nascimento_idade": "",
+                                "unidade_leito": "",
+                                "data_internacao": "",
+                                "peso": "",
+                                "alergias": "",
+                                "data_hora_prescricao": ""
+                              }},
+                              "presc_itens_cuidados_gerais": [],
+                              "presc_itens_dieta": [],
+                              "presc_itens_hidratacao": [],
+                              "presc_itens_continuos": [],
+                              "presc_itens_ev": [],
+                              "presc_itens_vo_outras": [],
+                              "presc_itens_sintomaticos": [],
+                              "presc_itens_enfermagem": []
+                            }}
+
+                            TEXTO DO PDF ({pdf_presc_anexo.name}):
+                            {texto_pdf_presc}
+
+                            FONTES DE APOIO:
+                            {fontes_apoio_p}
+                            """
+                            resp_p = gerar_resposta_gemini(prompt_ext_presc)
+                            if resp_p:
+                                limpo_p = resp_p.replace("```json", "").replace("```", "").strip()
+                                try:
+                                    dados_p = json.loads(limpo_p)
+                                    cab_p = dados_p.get("cabecalho") if isinstance(dados_p.get("cabecalho"), dict) else {}
+                                    cab_alvo = paciente["presc_cabecalho"]
+                                    for k_cab, v_cab in cab_p.items():
+                                        if k_cab in cab_alvo and str(v_cab or "").strip():
+                                            if not str(cab_alvo.get(k_cab) or "").strip() or modo_fusao_pdf.startswith("Substituir"):
+                                                cab_alvo[k_cab] = str(v_cab).strip()
+
+                                    total_itens_ext = 0
+                                    for chave_cat, _, _ in CATEGORIAS_PRESCRICAO_PADRAO:
+                                        novos_it = [
+                                            str(x).strip()
+                                            for x in (dados_p.get(chave_cat) or [])
+                                            if str(x).strip()
+                                        ]
+                                        if novos_it:
+                                            total_itens_ext += len(novos_it)
+                                            if modo_fusao_pdf.startswith("Substituir"):
+                                                paciente[chave_cat] = novos_it
+                                            else:
+                                                existentes = paciente.get(chave_cat, [])
+                                                for item_n in novos_it:
+                                                    if item_n not in existentes:
+                                                        existentes.append(item_n)
+                                                paciente[chave_cat] = existentes
+
+                                    _, txt_mod_p = montar_modelo_prescricao(paciente)
+                                    paciente["prescricao_modelo"] = txt_mod_p
+                                    if salvar_dados(dados):
+                                        st.success(f"{total_itens_ext} item(ns) extraído(s) do PDF e salvo(s) na prescrição.")
+                                        st.rerun()
+                                except Exception as e:
+                                    st.error(f"Não foi possível interpretar a prescrição extraída do PDF: {e}")
 
         with st.expander("Identificação do Paciente (Cabeçalho da Prescrição)", expanded=False):
             cab = paciente["presc_cabecalho"]
@@ -1463,15 +1611,16 @@ def renderizar_prontuario_paciente(paciente, dados):
                                 st.success("Modelo da prescrição organizado.")
                                 st.rerun()
         with col_pb3:
-            if st.button("Por que foi prescrito? (Referências)", key=f"btn_just_presc_{paciente['id']}"):
+            if st.button("Por que foi prescrito? (Fontes/Refs)", key=f"btn_just_presc_{paciente['id']}"):
                 presc_txt = combinar_prescricao_para_analise(paciente)
                 if not presc_txt:
                     st.warning("Adicione itens à prescrição antes de gerar a justificativa.")
                 else:
-                    with st.spinner("Relacionando prescrição às suas referências..."):
+                    with st.spinner("Relacionando prescrição às fontes do sistema e referências..."):
+                        fontes_just = obter_fontes_combinadas(dados, limite_chars=16000)
                         prompt_just = f"""
-                        Explique de forma curta, direta e didática POR QUE cada item/tópico da prescrição abaixo foi prescrito neste caso clínico, baseando-se PRIORITARIAMENTE nas REFERÊNCIAS enviadas pela usuária.
-                        Indique quando um ponto vier das referências da usuária e, se alguma referência não abordar determinado item, aponte isso com clareza sem inventar fontes.
+                        Explique de forma curta, direta e didática POR QUE cada item/tópico da prescrição abaixo foi prescrito neste caso clínico, baseando-se nas FONTES DO SISTEMA (incluindo RENAME/SUS quando relevante) e nas REFERÊNCIAS enviadas pela usuária.
+                        Indique quando um ponto vier das fontes do sistema ou das referências da usuária e, se alguma fonte não abordar determinado item, aponte isso com clareza sem inventar fontes.
 
                         PACIENTE: {paciente.get('identificacao', '')}
                         ADMISSÃO: {paciente.get('admissao', '')}
@@ -1480,8 +1629,8 @@ def renderizar_prontuario_paciente(paciente, dados):
                         PRESCRIÇÃO:
                         {presc_txt}
 
-                        REFERÊNCIAS DA USUÁRIA:
-                        {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                        FONTES DO SISTEMA E REFERÊNCIAS:
+                        {fontes_just}
                         """
                         res_just = gerar_resposta_gemini(prompt_just)
                         if res_just:
@@ -1512,7 +1661,7 @@ def renderizar_prontuario_paciente(paciente, dados):
 
         if paciente.get("justificativa_prescricao"):
             st.divider()
-            with st.expander("Por que foi prescrito (com base nas suas referências)", expanded=True):
+            with st.expander("Por que foi prescrito (com base nas fontes e referências)", expanded=True):
                 st.markdown(paciente["justificativa_prescricao"])
 
         md_modelo, _ = montar_modelo_prescricao(paciente)
@@ -1572,6 +1721,7 @@ def renderizar_prontuario_paciente(paciente, dados):
         st.markdown('<p class="muted-note">A síntese só é gerada quando você clicar no botão abaixo.</p>', unsafe_allow_html=True)
         if st.button("Gerar Síntese Final para Estudo", key=f"btn_sintese_{paciente['id']}"):
             with st.spinner("Gerando síntese para estudo..."):
+                fontes_sint = obter_fontes_combinadas(dados, limite_chars=18000)
                 prompt_sintese = f"""
                 Elabore uma Síntese Clínica para estudo médico deste caso, contendo:
 - Resumo Executivo
@@ -1585,7 +1735,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                 EXAMES, GASOMETRIAS E CULTURAS: {combinar_exames_para_analise(paciente)}
                 PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
                 PROCEDIMENTOS: {paciente.get('procedimentos', '')}
-                REFERÊNCIAS: {dados.get('referencias_texto', '')[:15000]}
+                FONTES DO SISTEMA E REFERÊNCIAS: {fontes_sint}
                 """
                 res_sintese = gerar_resposta_gemini(prompt_sintese)
                 if res_sintese:
@@ -1601,14 +1751,15 @@ def renderizar_prontuario_paciente(paciente, dados):
 
         col_cs1, col_cs2 = st.columns([1.8, 1.4])
         with col_cs1:
-            if st.button("Gerar Síntese CASO com Referências", key=f"btn_gerar_caso_{paciente['id']}"):
+            if st.button("Gerar Síntese CASO com Fontes e Referências", key=f"btn_gerar_caso_{paciente['id']}"):
                 with st.spinner("Estruturando síntese no mnemônico CASO..."):
+                    fontes_caso_m = obter_fontes_combinadas(dados, limite_chars=18000)
                     prompt_caso_mnemonico = f"""
                     Elabore uma síntese clínica estruturada rigorosamente no mnemônico **CASO**:
                     - **C — CLÍNICA DO PACIENTE** (Identificação, HDA sintética, comorbidades, cirurgias prévias e evolução clínica)
                     - **A — ACHADOS COMPLEMENTARES** (laboratório, hepatograma/coagulação, marcadores tumorais, sorologias, imagem, anatomopatológico e tendências)
                     - **S — SUPORTE TERAPÊUTICO** (procedimentos realizados, prescrição vigente, condutas recentes e interconsultas)
-                    - **O — ORIGEM DA DOENÇA** (fisiopatologia, classificação/estadiamento, achados concomitantes e raciocínio teórico embasado nas referências fornecidas)
+                    - **O — ORIGEM DA DOENÇA** (fisiopatologia, classificação/estadiamento, achados concomitantes e raciocínio teórico embasado nas fontes do sistema e referências fornecidas)
 
                     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
                     ADMISSÃO: {paciente.get('admissao', '')}
@@ -1616,7 +1767,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                     EXAMES, GASOMETRIAS E CULTURAS: {combinar_exames_para_analise(paciente)}
                     PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
                     PROCEDIMENTOS: {paciente.get('procedimentos', '')}
-                    REFERÊNCIAS: {dados.get('referencias_texto', 'Nenhuma referência cadastrada.')[:15000]}
+                    FONTES DO SISTEMA E REFERÊNCIAS: {fontes_caso_m}
                     """
                     res_c = gerar_resposta_gemini(prompt_caso_mnemonico)
                     if res_c:
@@ -1748,7 +1899,7 @@ with st.sidebar:
 # --- TELA: CADERNO DE ERROS ---
 if menu == "Caderno de Erros":
     st.header("Caderno de Erros")
-    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões didáticas embasadas nos PDFs e referências do site.")
+    st.caption("Registre questões erradas, acompanhe suas provas/simulados e gere revisões didáticas embasadas nos PDFs, fontes do sistema e referências do site.")
 
     with st.expander("Registrar prova / simulado feito", expanded=False):
         col_p1, col_p2 = st.columns([2.2, 1.3])
@@ -1861,7 +2012,7 @@ if menu == "Caderno de Erros":
             key="erro_referencias"
         )
         usar_refs_gerais_novo = st.checkbox(
-            "Usar também as referências gerais do site (Registro de Pacientes) ao gerar revisão",
+            "Usar também as fontes do sistema e referências gerais do site ao gerar revisão",
             value=True,
             key="erro_usar_refs_gerais"
         )
@@ -1889,10 +2040,8 @@ if menu == "Caderno de Erros":
                     for pdf in pdfs_questao:
                         nomes_pdfs.append(pdf.name)
                         try:
-                            leitor = PdfReader(pdf)
-                            texto_pdfs += f"\n--- PDF: {pdf.name} ---\n"
-                            for pagina in leitor.pages[:30]:
-                                texto_pdfs += (pagina.extract_text() or "") + "\n"
+                            txt_q, _ = extrair_texto_pdf(pdf, max_paginas=50, max_chars=40000)
+                            texto_pdfs += f"\n--- PDF: {pdf.name} ---\n{txt_q}\n"
                         except Exception as e:
                             st.warning(f"Não foi possível extrair o texto de {pdf.name}: {e}")
 
@@ -2027,7 +2176,7 @@ if menu == "Caderno de Erros":
                     st.caption("PDFs anexados: " + ", ".join(questao["nomes_pdfs"]))
 
                 usar_refs_site = st.checkbox(
-                    "Incluir referências gerais do site (Registro de Pacientes)",
+                    "Incluir fontes do sistema e referências gerais do site",
                     value=bool(questao.get("usar_refs_gerais", True)),
                     key=f"chk_refs_site_{questao['id']}"
                 )
@@ -2038,12 +2187,12 @@ if menu == "Caderno de Erros":
                 if st.button("Gerar revisão", key=f"gerar_revisao_erro_{questao['id']}"):
                     refs_individuais = questao.get("referencias", "").strip()
                     texto_pdf = questao.get("texto_pdfs", "").strip()
-                    refs_gerais = (dados.get("referencias_texto") or "").strip() if usar_refs_site else ""
+                    refs_gerais = obter_fontes_combinadas(dados, limite_chars=18000) if usar_refs_site else ""
                     prompt_revisao = f"""
 Você é um professor de medicina escrevendo uma revisão altamente didática, clara e gostosa de ler para uma estudante de medicina revisar uma questão de prova.
 
 REGRAS DE CONTEÚDO E PRECISÃO:
-- Embase o raciocínio clínico, fisiopatológico e de conduta no material fornecido (PDFs anexados, referências da questão e, quando habilitada, referências gerais do site).
+- Embase o raciocínio clínico, fisiopatológico e de conduta no material fornecido (PDFs anexados, referências da questão e, quando habilitadas, fontes do sistema e referências gerais do site, incluindo RENAME/SUS quando relevante).
 - Não invente fatos, doses ou justificativas sem respaldo no material ou na medicina baseada em evidências; se faltar dado na questão ou nas fontes sobre algum ponto, sinalize com clareza.
 - Use metáforas simples e concretas (como "fechadura/chave" ou "outra porta") quando ajudarem a fixar o mecanismo, sem deixar de explicar o mecanismo fisiopatológico/farmacológico real.
 - Se a alternativa correta não estiver identificada ou houver ambiguidade, aponte isso antes de presumir.
@@ -2093,10 +2242,10 @@ REFERÊNCIAS INFORMADAS PARA ESTA QUESTÃO:
 TEXTO EXTRAÍDO DOS PDFs ANEXADOS:
 {texto_pdf[:25000] if texto_pdf else 'Nenhum PDF anexado ou texto extraível.'}
 
-REFERÊNCIAS GERAIS DO SITE (REGISTRO DE PACIENTES):
-{refs_gerais[:18000] if refs_gerais else ('Desativada para esta revisão.' if not usar_refs_site else 'Nenhuma referência geral cadastrada no site.')}
+FONTES DO SISTEMA E REFERÊNCIAS GERAIS DO SITE:
+{refs_gerais if refs_gerais else 'Desativadas para esta revisão.'}
 """
-                    with st.spinner("Gerando revisão didática com base nas referências..."):
+                    with st.spinner("Gerando revisão didática com base nas fontes e referências..."):
                         revisao = gerar_resposta_gemini(prompt_revisao)
                     if revisao:
                         questao["revisao"] = revisao.strip()
@@ -2121,23 +2270,37 @@ REFERÊNCIAS GERAIS DO SITE (REGISTRO DE PACIENTES):
                         if salvar_dados(dados):
                             st.rerun()
 
-# --- TELA 1: REFERÊNCIAS ---
+# --- TELA 1: REFERÊNCIAS E FONTES DO SISTEMA ---
 elif menu == "Minhas Referências (PDF/Links)":
-    st.header("Base de Referências Científicas")
-    st.write("Suba PDFs de diretrizes, livros ou artigos e cole links científicos. Tudo fica salvo no Supabase.")
+    st.header("Base de Referências e Fontes do Sistema")
+    st.write("Gerencie as fontes do sistema (incluindo apoio RENAME/SUS) e anexe PDFs (como o PDF da RENAME, diretrizes ou artigos) e links salvos no Supabase.")
 
+    usar_fontes_sis = st.checkbox(
+        "Utilizar Fontes do Sistema (base RENAME / SUS e orientações internas) nas análises e revisões",
+        value=bool(dados.get("usar_fontes_sistema", True)),
+        key="chk_usar_fontes_sistema"
+    )
+    if usar_fontes_sis != bool(dados.get("usar_fontes_sistema", True)):
+        dados["usar_fontes_sistema"] = usar_fontes_sis
+        salvar_dados(dados)
+
+    with st.expander("Visualizar Fontes do Sistema (RENAME / SUS)", expanded=False):
+        st.text_area("Conteúdo das fontes do sistema", value=FONTES_DO_SISTEMA, height=220, disabled=True)
+
+    st.divider()
+    st.subheader("Adicionar PDFs (ex.: RENAME) ou Links")
     pdfs = st.file_uploader("Upload de PDFs", type=["pdf"], accept_multiple_files=True)
     links = st.text_area("Links científicos de referência (um por linha)")
 
-    if st.button("Salvar Referências na Nuvem"):
+    if st.button("Salvar Referências na Nuvem", type="primary"):
         texto_extraido = dados.get("referencias_texto", "")
         if pdfs:
             for pdf in pdfs:
                 try:
-                    reader = PdfReader(pdf)
-                    texto_extraido += f"\n--- FONTE PDF: {pdf.name} ---\n"
-                    for page in reader.pages[:20]:
-                        texto_extraido += page.extract_text() or ""
+                    txt_ref, total_pags_ref = extrair_texto_pdf(pdf, max_paginas=250, max_chars=120000)
+                    texto_extraido += f"\n--- FONTE PDF: {pdf.name} ({total_pags_ref} pág.) ---\n{txt_ref}\n"
+                    if total_pags_ref > 250:
+                        st.info(f"'{pdf.name}' tem {total_pags_ref} páginas; foram indexadas as primeiras 250 páginas para manter a performance.")
                 except Exception as e:
                     st.warning(f"Não foi possível ler o PDF '{pdf.name}': {e}")
         if links.strip():
@@ -2148,8 +2311,8 @@ elif menu == "Minhas Referências (PDF/Links)":
             st.success("Referências salvas permanentemente no Supabase.")
 
     if dados.get("referencias_texto"):
-        with st.expander("Visualizar texto base acumulado"):
-            st.text_area("Conteúdo indexado", value=dados["referencias_texto"], height=200, disabled=True)
+        with st.expander("Visualizar texto base acumulado (PDFs e links)"):
+            st.text_area("Conteúdo indexado", value=dados["referencias_texto"], height=220, disabled=True)
 
 # --- TELA 2: IMPORTAR DO GOOGLE DOCS ---
 elif menu == "Importar do Google Docs":
