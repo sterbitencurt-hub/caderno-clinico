@@ -519,7 +519,7 @@ def migrar_prescricao_itens(paciente):
                 enf_acum.extend([str(x).strip() for x in paciente[chave_antiga] if str(x).strip()])
         for campo_antigo in ["presc_acessos_bh", "presc_hidratacao_acessos", "presc_enfermagem"]:
             if (paciente.get(campo_antigo) or "").strip():
-                enf_acum.extend(_texto_para_linhas_itens(paciente.get(campo_antigo", "")))
+                enf_acum.extend(_texto_para_linhas_itens(paciente.get(campo_antigo, "")))
         if enf_acum:
             paciente["presc_itens_enfermagem"] = enf_acum
 
