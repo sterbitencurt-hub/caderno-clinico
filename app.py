@@ -805,7 +805,7 @@ def atualizar_resumo_soap(paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=15000)
     prompt_soap = f"""
     Elabore um resumo clínico conciso, claro e organizado no formato **SOAP** (Subjetivo, Objetivo, Avaliação, Plano) para o paciente abaixo, incorporando a admissão e as evoluções mais recentes.
-    Utilize as fontes do sistema e referências científicas fornecidas quando relevante para embasar Avaliação e Plano.
+    Utilize as fontes do sistema e referências científicas fornecidas quando relevante para embasar Avaliação e Plano, sem escrever tags ou colchetes de origem no texto.
 
     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
     ADMISSÃO: {paciente.get('admissao', '')}
@@ -944,7 +944,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                     prompt_caso = f"""
                     Atue como preceptor clínico de medicina interna/cirurgia.
                     Analise o caso clínico abaixo correlacionando admissão e evoluções.
-                    Utilize ativamente as FONTES DO SISTEMA (incluindo orientações RENAME/SUS quando aplicáveis) e as REFERÊNCIAS da usuária, citando a fonte quando aplicável e sinalizando pontos de atenção ou dados faltantes.
+                    Utilize as fontes do sistema (incluindo orientações RENAME/SUS quando aplicáveis) e as referências da usuária de forma natural e limpa, sem escrever tags ou colchetes de origem no texto, e sinalizando pontos de atenção ou dados faltantes.
 
                     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
                     ADMISSÃO: {paciente.get('admissao', '')}
@@ -1098,7 +1098,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                 with st.spinner("Organizando resumo das evoluções..."):
                     fontes_evo = obter_fontes_combinadas(dados, limite_chars=14000)
                     prompt_res_evo = f"""
-                    Organize e resuma de forma clara, objetiva e cronológica (em tópicos limpos, sem JSON bruto) as evoluções abaixo deste paciente.
+                    Organize e resuma de forma clara, objetiva e cronológica (em tópicos limpos, sem JSON bruto e sem tags/colchetes de origem) as evoluções abaixo deste paciente.
                     Destaque evolução clínica, dispositivos/suporte, intercorrências e condutas/pendências, apoiando-se nas fontes do sistema e referências quando relevante.
 
                     ADMISSÃO (contexto): {paciente.get('admissao', '')}
@@ -1210,7 +1210,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                     2. EXAMES LABORATORIAIS
                     3. CULTURAS & HEMOCULTURAS E RESULTADOS
                     4. INTERCONSULTAS / IMAGEM / OUTROS EXAMES
-                    Correlacione com o quadro clínico, utilize as fontes do sistema e referências fornecidas e cite a fonte quando aplicável.
+                    Correlacione com o quadro clínico e utilize as fontes do sistema e referências fornecidas de forma limpa e natural, sem escrever tags ou colchetes de origem no texto.
 
                     QUADRO CLÍNICO: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
                     REGISTROS: {combinar_exames_para_analise(paciente)}
@@ -1621,8 +1621,9 @@ def renderizar_prontuario_paciente(paciente, dados):
                         prompt_just = f"""
                         Atue como um preceptor clínico escrevendo uma revisão aprofundada, clara e didática para estudo e raciocínio à beira do leito sobre CADA item/tópico da prescrição deste paciente.
 
-                        ESTILO ESPERADO (siga esse nível de profundidade e clareza):
+                        ESTILO ESPERADO (siga esse nível de profundidade, limpeza visual e clareza):
                         - Agrupe por tópico da prescrição (respeitando a ordem atual dos tópicos do paciente) e detalhe cada cuidado ou fármaco prescrito.
+                        - Nunca escreva etiquetas ou colchetes de origem no texto (como "[Fontes do Sistema...]", "[RENAME...]" ou "[Referência...]"). Escreva de forma limpa e natural.
                         - Para medidas gerais, dieta, hidratação ou cuidados de enfermagem: explique o raciocínio fisiológico/clínico, por que se aplica ao quadro atual e os pontos de atenção/monitorização.
                         - Para medicamentos: explique de forma concisa mas completa:
                           * **Mecanismo:** mecanismo de ação fisiológico/farmacológico (ou classe/via/apresentação quando relevante).
@@ -1631,9 +1632,8 @@ def renderizar_prontuario_paciente(paciente, dados):
                         - Quando houver fármacos com riscos que se somam no contexto do paciente (ex.: nefrotoxicidade combinada, prolongamento de QT, risco de sangramento ou redução de absorção), destaque isso de forma clara e prática.
 
                         REGRAS DE PRECISÃO E FONTES:
-                        - Baseie-se no caso clínico do paciente, nas FONTES DO SISTEMA (incluindo RENAME/SUS quando aplicável) e nas REFERÊNCIAS/PDFs anexados pela usuária.
-                        - Indique explicitamente quando uma informação ou posologia/disponibilidade vier das fontes do sistema ou das referências da usuária.
-                        - Não invente condutas, doses ou dados ausentes: se faltar informação no prontuário ou nas fontes para avaliar algum item (ex.: clearance de creatinina, peso, alergia ou dose específica), sinalize isso objetivamente.
+                        - Utilize internamente o caso clínico, as fontes do sistema (incluindo RENAME/SUS quando aplicável) e as referências/PDFs anexados pela usuária.
+                        - Não invente condutas, doses ou dados ausentes: se faltar informação no prontuário ou nas fontes para avaliar algum item (ex.: clearance de creatinina, peso, alergia ou dose específica), aponte isso de forma simples e direta no texto.
 
                         PACIENTE: {paciente.get('identificacao', '')}
                         ADMISSÃO: {paciente.get('admissao', '')}
@@ -1648,7 +1648,9 @@ def renderizar_prontuario_paciente(paciente, dados):
                         """
                         res_just = gerar_resposta_gemini(prompt_just)
                         if res_just:
-                            paciente["justificativa_prescricao"] = res_just.strip()
+                            texto_limpo_just = re.sub(r"\[(?:Fontes? do Sistema|RENAME|SUS|Referências?|PDF)[^\]]*\]", "", res_just.strip())
+                            texto_limpo_just = re.sub(r"\n{3,}", "\n\n", texto_limpo_just).strip()
+                            paciente["justificativa_prescricao"] = texto_limpo_just
                             salvar_dados(dados)
                             st.rerun()
         with col_pb4:
@@ -1744,6 +1746,8 @@ def renderizar_prontuario_paciente(paciente, dados):
 - Racional Terapêutico (Cuidados Gerais e Repouso, Dieta, Hidratação/Expansão, Medicações de Uso Contínuo, Medicações EV, Medicações VO/Outras Vias, Sintomáticos/SN, Cuidados da Enfermagem)
 - Pontos-Chave para Estudo / Prova
 
+                Não escreva tags ou colchetes de origem no texto.
+
                 ADMISSÃO: {paciente.get('admissao', '')}
                 EVOLUÇÃO: {paciente.get('evolucao_livre', '')}
                 EXAMES, GASOMETRIAS E CULTURAS: {combinar_exames_para_analise(paciente)}
@@ -1773,7 +1777,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                     - **C — CLÍNICA DO PACIENTE** (Identificação, HDA sintética, comorbidades, cirurgias prévias e evolução clínica)
                     - **A — ACHADOS COMPLEMENTARES** (laboratório, hepatograma/coagulação, marcadores tumorais, sorologias, imagem, anatomopatológico e tendências)
                     - **S — SUPORTE TERAPÊUTICO** (procedimentos realizados, prescrição vigente, condutas recentes e interconsultas)
-                    - **O — ORIGEM DA DOENÇA** (fisiopatologia, classificação/estadiamento, achados concomitantes e raciocínio teórico embasado nas fontes do sistema e referências fornecidas)
+                    - **O — ORIGEM DA DOENÇA** (fisiopatologia, classificação/estadiamento, achados concomitantes e raciocínio teórico embasado nas fontes do sistema e referências fornecidas, sem tags ou colchetes de origem)
 
                     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
                     ADMISSÃO: {paciente.get('admissao', '')}
@@ -2206,7 +2210,7 @@ if menu == "Caderno de Erros":
 Você é um professor de medicina escrevendo uma revisão altamente didática, clara e gostosa de ler para uma estudante de medicina revisar uma questão de prova.
 
 REGRAS DE CONTEÚDO E PRECISÃO:
-- Embase o raciocínio clínico, fisiopatológico e de conduta no material fornecido (PDFs anexados, referências da questão e, quando habilitadas, fontes do sistema e referências gerais do site, incluindo RENAME/SUS quando relevante).
+- Embase o raciocínio clínico, fisiopatológico e de conduta no material fornecido (PDFs anexados, referências da questão e, quando habilitadas, fontes do sistema e referências gerais do site, incluindo RENAME/SUS quando relevante), sem escrever tags ou colchetes de origem no texto.
 - Não invente fatos, doses ou justificativas sem respaldo no material ou na medicina baseada em evidências; se faltar dado na questão ou nas fontes sobre algum ponto, sinalize com clareza.
 - Use metáforas simples e concretas (como "fechadura/chave" ou "outra porta") quando ajudarem a fixar o mecanismo, sem deixar de explicar o mecanismo fisiopatológico/farmacológico real.
 - Se a alternativa correta não estiver identificada ou houver ambiguidade, aponte isso antes de presumir.
