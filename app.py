@@ -1616,17 +1616,31 @@ def renderizar_prontuario_paciente(paciente, dados):
                 if not presc_txt:
                     st.warning("Adicione itens à prescrição antes de gerar a justificativa.")
                 else:
-                    with st.spinner("Relacionando prescrição às fontes do sistema e referências..."):
-                        fontes_just = obter_fontes_combinadas(dados, limite_chars=16000)
+                    with st.spinner("Gerando explicação clínica aprofundada da prescrição..."):
+                        fontes_just = obter_fontes_combinadas(dados, limite_chars=18000)
                         prompt_just = f"""
-                        Explique de forma curta, direta e didática POR QUE cada item/tópico da prescrição abaixo foi prescrito neste caso clínico, baseando-se nas FONTES DO SISTEMA (incluindo RENAME/SUS quando relevante) e nas REFERÊNCIAS enviadas pela usuária.
-                        Indique quando um ponto vier das fontes do sistema ou das referências da usuária e, se alguma fonte não abordar determinado item, aponte isso com clareza sem inventar fontes.
+                        Atue como um preceptor clínico escrevendo uma revisão aprofundada, clara e didática para estudo e raciocínio à beira do leito sobre CADA item/tópico da prescrição deste paciente.
+
+                        ESTILO ESPERADO (siga esse nível de profundidade e clareza):
+                        - Agrupe por tópico da prescrição (respeitando a ordem atual dos tópicos do paciente) e detalhe cada cuidado ou fármaco prescrito.
+                        - Para medidas gerais, dieta, hidratação ou cuidados de enfermagem: explique o raciocínio fisiológico/clínico, por que se aplica ao quadro atual e os pontos de atenção/monitorização.
+                        - Para medicamentos: explique de forma concisa mas completa:
+                          * **Mecanismo:** mecanismo de ação fisiológico/farmacológico (ou classe/via/apresentação quando relevante).
+                          * **Por que aqui:** como se conecta ao quadro clínico, comorbidades, exames, culturas ou evolução do paciente.
+                          * **Atenção:** ajustes renais/hepáticos, monitorização laboratorial/eletrolítica/ECG, interações ou efeitos adversos/aditivos relevantes ao caso.
+                        - Quando houver fármacos com riscos que se somam no contexto do paciente (ex.: nefrotoxicidade combinada, prolongamento de QT, risco de sangramento ou redução de absorção), destaque isso de forma clara e prática.
+
+                        REGRAS DE PRECISÃO E FONTES:
+                        - Baseie-se no caso clínico do paciente, nas FONTES DO SISTEMA (incluindo RENAME/SUS quando aplicável) e nas REFERÊNCIAS/PDFs anexados pela usuária.
+                        - Indique explicitamente quando uma informação ou posologia/disponibilidade vier das fontes do sistema ou das referências da usuária.
+                        - Não invente condutas, doses ou dados ausentes: se faltar informação no prontuário ou nas fontes para avaliar algum item (ex.: clearance de creatinina, peso, alergia ou dose específica), sinalize isso objetivamente.
 
                         PACIENTE: {paciente.get('identificacao', '')}
                         ADMISSÃO: {paciente.get('admissao', '')}
                         EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
-                        EXAMES: {combinar_exames_para_analise(paciente)}
-                        PRESCRIÇÃO:
+                        EXAMES / GASOMETRIAS / CULTURAS: {combinar_exames_para_analise(paciente)}
+                        PROCEDIMENTOS: {paciente.get('procedimentos', '')}
+                        PRESCRIÇÃO ATUAL:
                         {presc_txt}
 
                         FONTES DO SISTEMA E REFERÊNCIAS:
