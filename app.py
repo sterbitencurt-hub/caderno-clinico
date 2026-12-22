@@ -233,8 +233,29 @@ st.markdown(
         border-radius: 8px;
         padding: 0.75rem 0.95rem;
         margin: 0.45rem 0 0.65rem 0;
-        font-size: 0.92rem !important;
+        font-size: 0.9rem !important;
         line-height: 1.45 !important;
+    }
+
+    .flashcard-mini p {
+        margin: 0 0 0.35rem 0 !important;
+        font-size: 0.9rem !important;
+    }
+
+    .flashcard-mini ul {
+        margin: 0.15rem 0 0 1.1rem !important;
+        padding: 0 !important;
+    }
+
+    .flashcard-mini ul ul {
+        margin: 0.12rem 0 0.2rem 1.15rem !important;
+        list-style-type: circle !important;
+    }
+
+    .flashcard-mini li {
+        margin-bottom: 0.22rem !important;
+        font-size: 0.88rem !important;
+        line-height: 1.38 !important;
     }
 
     .muted-note {
@@ -700,18 +721,83 @@ def atualizar_resumo_soap(paciente, dados):
         return True
     return False
 
+def formatar_flashcard_html(texto_fc):
+    linhas = [l.rstrip() for l in (texto_fc or "").splitlines() if l.strip()]
+    if not linhas:
+        return ""
+
+    idx_inicio = 0
+    resposta_html = ""
+    if linhas[0].strip().lower().startswith("resposta:"):
+        resposta_html = f"<p><strong>{linhas[0].strip()}</strong></p>"
+        idx_inicio = 1
+
+    html_parts = [resposta_html] if resposta_html else []
+    em_ul = False
+    em_sub_ul = False
+
+    def fechar_sub_ul():
+        nonlocal em_sub_ul
+        if em_sub_ul:
+            html_parts.append("</ul></li>")
+            em_sub_ul = False
+
+    def fechar_ul():
+        nonlocal em_ul
+        fechar_sub_ul()
+        if em_ul:
+            html_parts.append("</ul>")
+            em_ul = False
+
+    for linha in linhas[idx_inicio:]:
+        m_sub = re.match(r"^(?: {2,}|\t+)(?:•|-|\*)\s+(.*)$", linha)
+        m_top = re.match(r"^\s*(?:•|-|\*)\s+(.*)$", linha)
+
+        if m_sub:
+            texto_sub = m_sub.group(1).strip()
+            if not em_ul:
+                html_parts.append("<ul>")
+                em_ul = True
+            if not em_sub_ul:
+                if html_parts and html_parts[-1].endswith("</li>"):
+                    html_parts[-1] = html_parts[-1][:-5]
+                html_parts.append("<ul>")
+                em_sub_ul = True
+            html_parts.append(f"<li>{texto_sub}</li>")
+        elif m_top:
+            fechar_sub_ul()
+            if not em_ul:
+                html_parts.append("<ul>")
+                em_ul = True
+            html_parts.append(f"<li>{m_top.group(1).strip()}</li>")
+        else:
+            fechar_ul()
+            html_parts.append(f"<p>{linha.strip()}</p>")
+
+    fechar_ul()
+    return "".join(html_parts)
+
 def gerar_flashcard_questao(questao, dados_app):
     refs = obter_fontes_combinadas(dados_app, limite_chars=10000) if questao.get("usar_refs_gerais", True) else ""
     prompt_fc = f"""
-    Escreva um flashcard clínico MUITO CURTO e didático, exatamente neste estilo:
+    Gere um flashcard clínico IDÊNTICO a este modelo de estrutura e concisão (com sub-tópicos indentados por 2 espaços quando houver detalhes):
 
-    Resposta: [letra] ([termo/conduta principal]).
-
-    [Um único parágrafo compacto (3 a 5 frases curtas), sem tópicos nem listas, correlacionando a clínica do enunciado ao tratamento/mecanismo de 1ª linha, à limitação/bloqueio no caso, à via fisiopatológica alternativa minuciosa (receptores, proteínas G, enzimas, segundos mensageiros ou gradiente) e, quando relevante, à ressalva de complementação ou efeito adverso.]
+    Resposta: A (glucagon)
+    - Quadro: estridor + hipotensão = anafilaxia grave
+    - 1ª escolha: adrenalina IM
+      - α1: vasoconstrição e menos edema de laringe
+      - β1: mais frequência e força cardíaca
+      - β2: broncodilatação
+    - Problema: propranolol bloqueia β1 e β2
+    - Consequência: menor resposta à adrenalina e hipotensão refratária
+    - Solução: glucagon, que não depende do receptor β
+    - Mecanismo: receptor próprio (Gs) → adenilato ciclase → mais AMPc → mais contratilidade e frequência cardíaca
+    - Atenção: complementa a adrenalina (não substitui); manter volume e via aérea
+    - Efeito adverso: vômitos, com risco de aspiração
 
     Regras:
-    - Sem marcadores, listas, tabelas ou tags de origem.
-    - Texto curto e direto ao ponto.
+    - Mantenha frases curtas, diretas e telegráficas.
+    - Não use tabelas, blocos de código nem tags de origem.
 
     Assunto: {questao.get('assunto', '')}
     Enunciado: {questao.get('enunciado', '')}
@@ -1035,7 +1121,7 @@ if menu == "Caderno de Erros":
 
             if questao.get("flashcard"):
                 st.markdown(
-                    f'<div class="flashcard-mini">{questao["flashcard"].replace(chr(10), "<br>")}</div>',
+                    f'<div class="flashcard-mini">{formatar_flashcard_html(questao["flashcard"])}</div>',
                     unsafe_allow_html=True
                 )
                 if st.button("Limpar flashcard", key=f"clr_fc_{questao['id']}"):
