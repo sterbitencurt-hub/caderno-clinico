@@ -801,6 +801,17 @@ def gerar_resposta_gemini(prompt):
     st.error(f"Erro ao consultar o Gemini: {ultimo_erro}")
     return None
 
+def _acrescentar_texto_sem_duplicar(atual, novo):
+    atual_s = (atual or "").strip()
+    novo_s = (novo or "").strip()
+    if not novo_s:
+        return atual_s
+    if not atual_s:
+        return novo_s
+    if novo_s in atual_s:
+        return atual_s
+    return f"{atual_s}\n\n{novo_s}"
+
 def atualizar_resumo_soap(paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=15000)
     prompt_soap = f"""
@@ -1119,6 +1130,99 @@ def renderizar_prontuario_paciente(paciente, dados):
     with aba3:
         st.markdown("### Exames")
         st.markdown('<p class="muted-note">Abra apenas o bloco que desejar preencher ou consultar para manter a visualização limpa.</p>', unsafe_allow_html=True)
+
+        with st.expander("Extrair exames de um PDF anexado", expanded=False):
+            st.caption("Anexe um PDF de exames laboratoriais, gasometrias, culturas ou laudos complementares para distribuir nos blocos e alimentar a curva evolutiva.")
+            pdf_exames_anexo = st.file_uploader(
+                "Anexar PDF de exames do paciente",
+                type=["pdf"],
+                accept_multiple_files=False,
+                key=f"pdf_exames_{paciente['id']}"
+            )
+            modo_fusao_ex = st.radio(
+                "Como aplicar os exames extraídos do PDF:",
+                ["Acrescentar aos registros existentes", "Substituir por categoria"],
+                horizontal=True,
+                key=f"modo_fusao_ex_{paciente['id']}"
+            )
+            if st.button("Extrair Exames do PDF", key=f"btn_ext_pdf_ex_{paciente['id']}"):
+                if not pdf_exames_anexo:
+                    st.warning("Selecione um arquivo PDF primeiro.")
+                else:
+                    try:
+                        texto_pdf_ex, total_pags_ex = extrair_texto_pdf(pdf_exames_anexo, max_paginas=50, max_chars=50000)
+                    except Exception as e:
+                        st.error(f"Não foi possível ler o PDF: {e}")
+                        texto_pdf_ex, total_pags_ex = "", 0
+
+                    if not texto_pdf_ex.strip():
+                        st.warning("Não foi possível extrair texto legível deste PDF (pode ser um PDF escaneado/imagem).")
+                    else:
+                        with st.spinner(f"Extraindo exames ({total_pags_ex} pág. no PDF)..."):
+                            prompt_ext_ex = f"""
+                            Você é um assistente clínico organizando exames de um paciente a partir de um PDF anexado.
+                            Extraia APENAS os dados presentes no PDF, sem inventar resultados ou datas.
+                            Separe gasometrias (indicando Arterial ou Venosa quando constar), exames laboratoriais, culturas/hemoculturas e outros exames/imagem.
+                            Também extraia pontos numéricos para curva evolutiva apenas quando houver valor numérico explícito e data (se não houver data explícita no PDF, use "{date.today().isoformat()}").
+
+                            Retorne APENAS um JSON válido com estas chaves:
+                            {{
+                              "gasometrias": "",
+                              "laboratoriais": "",
+                              "culturas": "",
+                              "outros_exames": "",
+                              "serie_numerica": [
+                                {{"exame": "Nome curto", "valor": 1.2, "data": "YYYY-MM-DD", "unidade": "mg/dL"}}
+                              ]
+                            }}
+
+                            TEXTO DO PDF ({pdf_exames_anexo.name}):
+                            {texto_pdf_ex}
+                            """
+                            resp_ex = gerar_resposta_gemini(prompt_ext_ex)
+                            if resp_ex:
+                                limpo_ex = resp_ex.replace("```json", "").replace("```", "").strip()
+                                try:
+                                    dados_ex = json.loads(limpo_ex)
+                                    mapa_campos = [
+                                        ("gasometrias", "exames_gasometrias"),
+                                        ("laboratoriais", "exames_laboratoriais"),
+                                        ("culturas", "exames_culturas"),
+                                        ("outros_exames", "exames"),
+                                    ]
+                                    substituir = modo_fusao_ex.startswith("Substituir")
+                                    for chave_json, chave_pac in mapa_campos:
+                                        novo_val = formatar_campo_clinico(dados_ex.get(chave_json, ""))
+                                        if novo_val:
+                                            if substituir:
+                                                paciente[chave_pac] = novo_val
+                                            else:
+                                                paciente[chave_pac] = _acrescentar_texto_sem_duplicar(
+                                                    paciente.get(chave_pac, ""), novo_val
+                                                )
+
+                                    serie_nova = dados_ex.get("serie_numerica")
+                                    add_serie = 0
+                                    if isinstance(serie_nova, list):
+                                        for item in serie_nova:
+                                            if not isinstance(item, dict):
+                                                continue
+                                            num = parsear_numero(item.get("valor"))
+                                            nome_it = str(item.get("exame", "")).strip()
+                                            if nome_it and num is not None:
+                                                paciente.setdefault("exames_serie", []).append({
+                                                    "exame": nome_it,
+                                                    "valor": num,
+                                                    "data": normalizar_data_iso(item.get("data")),
+                                                    "unidade": str(item.get("unidade", "")).strip()
+                                                })
+                                                add_serie += 1
+
+                                    if salvar_dados(dados):
+                                        st.success(f"Exames extraídos do PDF e salvos ({add_serie} ponto(s) na curva evolutiva).")
+                                        st.rerun()
+                                except Exception as e:
+                                    st.error(f"Não foi possível interpretar os exames extraídos do PDF: {e}")
 
         with st.expander("Gasometrias (Arterial / Venosa)", expanded=True):
             tipo_gaso = st.radio(
@@ -1689,10 +1793,63 @@ def renderizar_prontuario_paciente(paciente, dados):
                 st.markdown(md_modelo if md_modelo else modelo_salvo)
 
     with aba5:
+        st.markdown("### Procedimentos e Laudos")
+        with st.expander("Extrair laudo / procedimento de um PDF anexado", expanded=False):
+            st.caption("Anexe um PDF de laudo (TC, RM, USG, endoscopia, anatomopatológico, relatório cirúrgico ou cateterismo) para estruturar e registrar nos procedimentos.")
+            pdf_proc_anexo = st.file_uploader(
+                "Anexar PDF de laudo / procedimento",
+                type=["pdf"],
+                accept_multiple_files=False,
+                key=f"pdf_proc_{paciente['id']}"
+            )
+            modo_fusao_proc = st.radio(
+                "Como aplicar o laudo extraído:",
+                ["Acrescentar aos procedimentos existentes", "Substituir procedimentos atuais"],
+                horizontal=True,
+                key=f"modo_fusao_proc_{paciente['id']}"
+            )
+            if st.button("Extrair Laudo do PDF", key=f"btn_ext_pdf_proc_{paciente['id']}"):
+                if not pdf_proc_anexo:
+                    st.warning("Selecione um arquivo PDF primeiro.")
+                else:
+                    try:
+                        texto_pdf_proc, total_pags_proc = extrair_texto_pdf(pdf_proc_anexo, max_paginas=50, max_chars=45000)
+                    except Exception as e:
+                        st.error(f"Não foi possível ler o PDF: {e}")
+                        texto_pdf_proc, total_pags_proc = "", 0
+
+                    if not texto_pdf_proc.strip():
+                        st.warning("Não foi possível extrair texto legível deste PDF (pode ser um PDF escaneado/imagem).")
+                    else:
+                        with st.spinner(f"Extraindo laudo/procedimento ({total_pags_proc} pág. no PDF)..."):
+                            prompt_ext_proc = f"""
+                            Você é um assistente clínico organizando laudos e procedimentos a partir de um PDF anexado.
+                            Extraia APENAS o que consta no PDF, sem inventar achados, datas ou condutas.
+                            Estruture de forma limpa e objetiva em texto (sem JSON bruto e sem tags/colchetes de origem), contendo:
+                            - Tipo de exame/procedimento e data (se informada)
+                            - Achados principais / conclusão do laudo
+                            - Intercorrências ou observações relevantes (se houver)
+
+                            TEXTO DO PDF ({pdf_proc_anexo.name}):
+                            {texto_pdf_proc}
+                            """
+                            resp_proc = gerar_resposta_gemini(prompt_ext_proc)
+                            if resp_proc:
+                                laudo_limpo = resp_proc.strip()
+                                if modo_fusao_proc.startswith("Substituir"):
+                                    paciente["procedimentos"] = laudo_limpo
+                                else:
+                                    paciente["procedimentos"] = _acrescentar_texto_sem_duplicar(
+                                        paciente.get("procedimentos", ""), laudo_limpo
+                                    )
+                                if salvar_dados(dados):
+                                    st.success("Laudo/procedimento extraído do PDF e salvo.")
+                                    st.rerun()
+
         paciente["procedimentos"] = st.text_area(
-            "Procedimentos Realizados e Observações:",
+            "Procedimentos Realizados, Laudos e Observações:",
             value=paciente.get("procedimentos", ""),
-            height=150,
+            height=170,
             key=f"proc_{paciente['id']}"
         )
         novas_fotos = st.file_uploader(
