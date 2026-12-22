@@ -1,5 +1,6 @@
 import streamlit as st
 import json
+import html
 import re
 import time
 from datetime import datetime, date
@@ -231,15 +232,21 @@ st.markdown(
         border: 1px solid #C8C0B0;
         border-left: 4px solid var(--accent-editorial);
         border-radius: 8px;
-        padding: 0.75rem 0.95rem;
+        padding: 0.78rem 1rem;
         margin: 0.45rem 0 0.65rem 0;
         font-size: 0.9rem !important;
-        line-height: 1.45 !important;
+        line-height: 1.46 !important;
     }
 
     .flashcard-mini p {
-        margin: 0 0 0.35rem 0 !important;
+        margin: 0 0 0.45rem 0 !important;
         font-size: 0.9rem !important;
+    }
+
+    .flashcard-mini p + ul {
+        border-top: 1px dashed #DCD5C7;
+        padding-top: 0.42rem !important;
+        margin-top: 0.35rem !important;
     }
 
     .flashcard-mini ul {
@@ -727,12 +734,11 @@ def formatar_flashcard_html(texto_fc):
         return ""
 
     idx_inicio = 0
-    resposta_html = ""
+    html_parts = []
     if linhas[0].strip().lower().startswith("resposta:"):
-        resposta_html = f"<p><strong>{linhas[0].strip()}</strong></p>"
+        html_parts.append(f"<p><strong>{html.escape(linhas[0].strip())}</strong></p>")
         idx_inicio = 1
 
-    html_parts = [resposta_html] if resposta_html else []
     em_ul = False
     em_sub_ul = False
 
@@ -754,7 +760,7 @@ def formatar_flashcard_html(texto_fc):
         m_top = re.match(r"^\s*(?:•|-|\*)\s+(.*)$", linha)
 
         if m_sub:
-            texto_sub = m_sub.group(1).strip()
+            texto_sub = html.escape(m_sub.group(1).strip())
             if not em_ul:
                 html_parts.append("<ul>")
                 em_ul = True
@@ -769,10 +775,10 @@ def formatar_flashcard_html(texto_fc):
             if not em_ul:
                 html_parts.append("<ul>")
                 em_ul = True
-            html_parts.append(f"<li>{m_top.group(1).strip()}</li>")
+            html_parts.append(f"<li>{html.escape(m_top.group(1).strip())}</li>")
         else:
             fechar_ul()
-            html_parts.append(f"<p>{linha.strip()}</p>")
+            html_parts.append(f"<p>{html.escape(linha.strip())}</p>")
 
     fechar_ul()
     return "".join(html_parts)
@@ -780,9 +786,15 @@ def formatar_flashcard_html(texto_fc):
 def gerar_flashcard_questao(questao, dados_app):
     refs = obter_fontes_combinadas(dados_app, limite_chars=10000) if questao.get("usar_refs_gerais", True) else ""
     prompt_fc = f"""
-    Gere um flashcard clínico IDÊNTICO a este modelo de estrutura e concisão (com sub-tópicos indentados por 2 espaços quando houver detalhes):
+    Gere um flashcard clínico contendo OBRIGATORIAMENTE:
+    1) A linha "Resposta: [letra] ([termo])."
+    2) Um parágrafo curto e denso (textinho) correlacionando clínica, 1ª linha, bloqueio/limitação, via fisiopatológica alternativa e ressalvas/efeitos adversos.
+    3) Logo abaixo, os topozinhos hierárquicos (com sub-tópicos indentados por 2 espaços), exatamente neste formato:
 
-    Resposta: A (glucagon)
+    Resposta: A (glucagon).
+
+    O quadro de estridor e hipotensão indica anafilaxia grave, cujo tratamento de primeira escolha é a adrenalina IM, que age nos receptores α1 (vasoconstrição e redução do edema de laringe), β1 (aumento da frequência e da força cardíaca) e β2 (broncodilatação). Porém, o paciente usa propranolol, um betabloqueador não seletivo que bloqueia β1 e β2 e reduz a resposta à adrenalina, o que pode tornar a hipotensão refratária. É preciso, então, estimular o coração por outra via: o glucagon se liga a um receptor próprio acoplado à proteína Gs, ativa a adenilato ciclase e aumenta o AMPc sem depender dos receptores β, elevando a contratilidade e a frequência cardíaca. Ele complementa, e não substitui, a adrenalina, o volume e o cuidado com a via aérea, e pode causar vômitos, com risco de aspiração.
+
     - Quadro: estridor + hipotensão = anafilaxia grave
     - 1ª escolha: adrenalina IM
       - α1: vasoconstrição e menos edema de laringe
@@ -796,7 +808,7 @@ def gerar_flashcard_questao(questao, dados_app):
     - Efeito adverso: vômitos, com risco de aspiração
 
     Regras:
-    - Mantenha frases curtas, diretas e telegráficas.
+    - Não omita o parágrafo corrido nem os topozinhos.
     - Não use tabelas, blocos de código nem tags de origem.
 
     Assunto: {questao.get('assunto', '')}
