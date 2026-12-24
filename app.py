@@ -664,6 +664,7 @@ def normalizar_dados(dados):
         p.setdefault("sintese", "")
         p.setdefault("sintese_caso", "")
         p.setdefault("interpretacao_caso", "")
+        p.setdefault("interpretacao_exames", "")
         p.setdefault("resumo_soap", "")
         p.setdefault("resumo_evolucoes", "")
         p.setdefault("justificativa_prescricao", "")
@@ -903,6 +904,22 @@ def gerar_interpretacao_farmacos(paciente, dados):
     Exames: {combinar_exames_para_analise(paciente)[:1500]}
     Prescrição:
     {presc_txt}
+    Fontes: {fontes_txt}
+    """
+    res = gerar_resposta_gemini(prompt)
+    return res.strip() if res else None
+
+def gerar_interpretacao_exames(paciente, dados):
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=10000)
+    prompt = f"""
+    Faça uma interpretação clínica objetiva e direta dos exames deste paciente (sem inventar valores):
+    - **Gasometrias arteriais e venosas** (distúrbio ácido-base, oxigenação, lactato, diferença AV se houver)
+    - **Tendências laboratoriais e curva** (o que está subindo ou caindo e relevância)
+    - **Culturas / imagem / alertas**
+
+    Paciente: {paciente.get('identificacao', '')}
+    Exames:
+    {combinar_exames_para_analise(paciente)[:4000]}
     Fontes: {fontes_txt}
     """
     res = gerar_resposta_gemini(prompt)
@@ -1263,7 +1280,7 @@ def renderizar_prontuario_paciente(paciente, dados):
                             st.success("Exames extraídos e organizados.")
                             st.rerun()
 
-        col_ex_btn1, col_ex_btn2 = st.columns(2)
+        col_ex_btn1, col_ex_btn2, col_ex_btn3 = st.columns([1.4, 1.6, 1.1])
         if col_ex_btn1.button("Puxar exames da admissão", key=f"pull_ex_adm_{paciente['id']}"):
             obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
             if obj_ex:
@@ -1285,6 +1302,13 @@ def renderizar_prontuario_paciente(paciente, dados):
                 if salvar_dados(dados):
                     st.success("Curva atualizada com os valores encontrados.")
                     st.rerun()
+        if col_ex_btn3.button("Interpretar exames", key=f"btn_interp_ex_{paciente['id']}"):
+            with st.spinner("Interpretando exames..."):
+                interp_ex = gerar_interpretacao_exames(paciente, dados)
+                if interp_ex:
+                    paciente["interpretacao_exames"] = interp_ex
+                    if salvar_dados(dados):
+                        st.rerun()
 
         cg1, cg2 = st.columns(2)
         paciente["exames_gasometrias_arteriais"] = cg1.text_area(
@@ -1305,6 +1329,22 @@ def renderizar_prontuario_paciente(paciente, dados):
         paciente["exames"] = st.text_area("Outros exames / imagem", value=paciente.get("exames", ""), height=105, key=f"out_ex_{paciente['id']}")
         if st.button("Salvar Exames", key=f"save_ex_{paciente['id']}") and salvar_dados(dados):
             st.success("Exames salvos.")
+
+        if paciente.get("interpretacao_exames"):
+            st.markdown("### Interpretação dos exames")
+            st.markdown(
+                f'<div class="modelo-prescricao-box">{paciente["interpretacao_exames"]}</div>',
+                unsafe_allow_html=True
+            )
+            with st.expander("Editar interpretação dos exames", expanded=False):
+                paciente["interpretacao_exames"] = st.text_area(
+                    "Interpretação dos exames",
+                    value=paciente.get("interpretacao_exames", ""),
+                    height=150,
+                    key=f"txt_interp_ex_{paciente['id']}"
+                )
+                if st.button("Salvar interpretação dos exames", key=f"save_interp_ex_{paciente['id']}") and salvar_dados(dados):
+                    st.success("Interpretação dos exames salva.")
 
         st.divider()
         st.markdown("### Curva evolutiva de exames")
@@ -1416,15 +1456,15 @@ def renderizar_prontuario_paciente(paciente, dados):
         md_mod, txt_mod = montar_modelo_prescricao(paciente)
         paciente["prescricao_modelo"] = txt_mod
         if presc_alterada:
-            st.session_state[f"cache_dados_supabase"] = dados
+            st.session_state["cache_dados_supabase"] = dados
 
-        cp1, cp2, cp3 = st.columns([1.1, 1.4, 1.4])
+        cp1, cp2, cp3 = st.columns([1.1, 1.3, 1.3])
         if cp1.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}"):
             if salvar_dados(dados):
                 st.success("Prescrição salva.")
                 st.rerun()
-        if cp2.button("Anotações finais", key=f"gen_anot_presc_{paciente['id']}"):
-            with st.spinner("Gerando anotações finais..."):
+        if cp2.button("Interpretar prescrição", key=f"gen_anot_presc_{paciente['id']}"):
+            with st.spinner("Interpretando prescrição..."):
                 anot = gerar_anotacoes_finais_prescricao(paciente, dados)
                 if anot:
                     paciente["justificativa_prescricao"] = anot
@@ -1448,7 +1488,7 @@ def renderizar_prontuario_paciente(paciente, dados):
             st.caption("Preencha qualquer categoria acima ou anexe um PDF para gerar a prescrição completa.")
 
         if paciente.get("justificativa_prescricao"):
-            st.markdown("### Interpretação da prescrição / Anotações finais")
+            st.markdown("### Interpretação da prescrição")
             st.markdown(
                 f'<div class="modelo-prescricao-box">{paciente["justificativa_prescricao"]}</div>',
                 unsafe_allow_html=True
@@ -1480,7 +1520,7 @@ def renderizar_prontuario_paciente(paciente, dados):
 
     with aba6:
         st.markdown("### Mnemônico CASO")
-        cc1, cc2 = st.columns([1.4, 1.6])
+        cc1, cc2 = st.columns([1.3, 1.3])
         if cc1.button("Gerar / Atualizar CASO", type="primary", key=f"gen_caso_{paciente['id']}"):
             with st.spinner("Gerando mnemônico CASO..."):
                 caso_txt = gerar_mnemonico_caso(paciente, dados)
@@ -1488,8 +1528,8 @@ def renderizar_prontuario_paciente(paciente, dados):
                     paciente["sintese_caso"] = caso_txt
                     if salvar_dados(dados):
                         st.rerun()
-        if cc2.button("Gerar / Atualizar Interpretação do Caso", key=f"gen_interp_caso_{paciente['id']}"):
-            with st.spinner("Interpretando caso..."):
+        if cc2.button("Interpretar CASO", key=f"gen_interp_caso_{paciente['id']}"):
+            with st.spinner("Interpretando CASO..."):
                 interp_caso = gerar_interpretacao_caso(paciente, dados)
                 if interp_caso:
                     paciente["interpretacao_caso"] = interp_caso
@@ -1508,22 +1548,22 @@ def renderizar_prontuario_paciente(paciente, dados):
             if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
                 st.success("CASO salvo.")
 
-        st.divider()
-        st.markdown("### Interpretação do caso")
         if paciente.get("interpretacao_caso"):
+            st.divider()
+            st.markdown("### Interpretação do CASO")
             st.markdown(
                 f'<div class="modelo-prescricao-box">{paciente["interpretacao_caso"]}</div>',
                 unsafe_allow_html=True
             )
-        with st.expander("Editar interpretação do caso", expanded=False):
-            paciente["interpretacao_caso"] = st.text_area(
-                "Interpretação do caso",
-                value=paciente.get("interpretacao_caso", ""),
-                height=180,
-                key=f"txt_interp_caso_{paciente['id']}"
-            )
-            if st.button("Salvar interpretação do caso", key=f"save_interp_caso_{paciente['id']}") and salvar_dados(dados):
-                st.success("Interpretação do caso salva.")
+            with st.expander("Editar interpretação do CASO", expanded=False):
+                paciente["interpretacao_caso"] = st.text_area(
+                    "Interpretação do CASO",
+                    value=paciente.get("interpretacao_caso", ""),
+                    height=180,
+                    key=f"txt_interp_caso_{paciente['id']}"
+                )
+                if st.button("Salvar interpretação do CASO", key=f"save_interp_caso_{paciente['id']}") and salvar_dados(dados):
+                    st.success("Interpretação do CASO salva.")
 
 
 dados = carregar_dados()
