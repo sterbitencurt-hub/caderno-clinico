@@ -63,6 +63,12 @@ PLACEHOLDERS_PRESCRICAO_POR_CHAVE = {
     chave: ph for chave, _, ph in CATEGORIAS_PRESCRICAO_PADRAO
 }
 
+EXAMES_CURVA_OPCOES = [
+    "Hb", "Ht", "Leucócitos", "Plaquetas", "PCR", "Creatinina", "Ureia",
+    "Na", "K", "BT", "BD", "BI", "TGO", "TGP", "GGT", "FA", "RNI",
+    "Lactato", "pH", "HCO3", "pO2", "pCO2", "Outro"
+]
+
 # --- FONTES DO SISTEMA (BASE RENAME / SUS E BOAS PRÁTICAS) ---
 FONTES_DO_SISTEMA = """
 [FONTE DO SISTEMA — RENAME / SUS — DIRETRIZES DE APOIO POSOLÓGICO E DISPONIBILIDADE]
@@ -552,16 +558,64 @@ def combinar_prescricao_para_analise(paciente):
     _, texto_estruturado = montar_modelo_prescricao(paciente)
     return texto_estruturado.strip() or (paciente.get("prescricao_modelo") or paciente.get("prescricao") or "").strip()
 
+def _parse_data_curva(data_str):
+    s = (data_str or "").strip()
+    for fmt in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            pass
+    return None
+
+def _parse_numero_curva(val_str):
+    s = str(val_str or "").strip().replace(",", ".")
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not m:
+        return None
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return None
+
+def _migrar_gasometrias_e_serie(paciente):
+    gaso_legado = (paciente.get("exames_gasometrias") or "").strip()
+    if gaso_legado:
+        if not (paciente.get("exames_gasometrias_arteriais") or "").strip() and not (paciente.get("exames_gasometrias_venosas") or "").strip():
+            linhas_art, linhas_ven = [], []
+            for bloco in re.split(r"\n\s*\n+", gaso_legado):
+                b = bloco.strip()
+                if not b:
+                    continue
+                if re.search(r"\b(venosa|venoso|svco2|svc)\b", b, flags=re.I) and not re.search(r"\b(arterial|gaso\s*art)\b", b, flags=re.I):
+                    linhas_ven.append(b)
+                else:
+                    linhas_art.append(b)
+            paciente["exames_gasometrias_arteriais"] = "\n\n".join(linhas_art)
+            paciente["exames_gasometrias_venosas"] = "\n\n".join(linhas_ven)
+        paciente["exames_gasometrias"] = ""
+    paciente.setdefault("exames_gasometrias_arteriais", "")
+    paciente.setdefault("exames_gasometrias_venosas", "")
+    if not isinstance(paciente.get("exames_serie"), list):
+        paciente["exames_serie"] = []
+
 def combinar_exames_para_analise(paciente):
+    _migrar_gasometrias_e_serie(paciente)
     partes = []
     for rot, ch in [
-        ("GASOMETRIAS", "exames_gasometrias"),
+        ("GASOMETRIAS ARTERIAIS", "exames_gasometrias_arteriais"),
+        ("GASOMETRIAS VENOSAS", "exames_gasometrias_venosas"),
         ("EXAMES LABORATORIAIS", "exames_laboratoriais"),
         ("CULTURAS", "exames_culturas"),
         ("OUTROS EXAMES", "exames"),
     ]:
         if (paciente.get(ch) or "").strip():
             partes.append(f"{rot}:\n{paciente[ch].strip()}")
+    if paciente.get("exames_serie"):
+        linhas_s = [
+            f"- {r.get('data', '')} | {r.get('exame', '')}: {r.get('valor', '')} ({r.get('origem', '')})"
+            for r in paciente["exames_serie"]
+        ]
+        partes.append("SÉRIE / CURVA DE EXAMES:\n" + "\n".join(linhas_s))
     return "\n\n".join(partes)
 
 def obter_fontes_combinadas(dados, incluir_sistema=None, limite_chars=18000):
@@ -616,9 +670,12 @@ def normalizar_dados(dados):
         p.setdefault("interpretacao_farmacos", "")
         p.setdefault("exames_serie", [])
         p.setdefault("exames_gasometrias", "")
+        p.setdefault("exames_gasometrias_arteriais", "")
+        p.setdefault("exames_gasometrias_venosas", "")
         p.setdefault("exames_laboratoriais", "")
         p.setdefault("exames_culturas", "")
         p.setdefault("prescricao_modelo", "")
+        _migrar_gasometrias_e_serie(p)
         migrar_prescricao_itens(p)
         p["evolucoes_lista"] = migrar_evolucoes(p)
         sincronizar_texto_evolucoes(p)
@@ -716,13 +773,17 @@ def extrair_exames_de_texto_clinico(texto_fonte):
     if not (texto_fonte or "").strip():
         return None
     prompt = f"""
-    Analise o texto de anamnese / exame físico / admissão abaixo e extraia APENAS os exames laboratoriais, gasométricos, microbiológicos ou de imagem mencionados explicitamente.
+    Analise o texto clínico abaixo e extraia APENAS os exames explicitamente mencionados.
     Retorne um JSON válido:
     {{
-      "gasometrias": "",
+      "gasometrias_arteriais": "",
+      "gasometrias_venosas": "",
       "laboratoriais": "",
       "culturas": "",
-      "outros": ""
+      "outros": "",
+      "serie": [
+        {{"data": "DD/MM/AAAA", "exame": "Hb", "valor": "10.1", "origem": "arterial/venosa/lab"}}
+      ]
     }}
     Não invente valores nem adicione comentários fora do JSON.
 
@@ -737,6 +798,47 @@ def extrair_exames_de_texto_clinico(texto_fonte):
         return obj if isinstance(obj, dict) else None
     except Exception:
         return {"outros": res.strip()}
+
+def _aplicar_exames_extraidos(paciente, obj_ex):
+    _migrar_gasometrias_e_serie(paciente)
+    if obj_ex.get("gasometrias_arteriais"):
+        paciente["exames_gasometrias_arteriais"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_gasometrias_arteriais", ""), formatar_campo_clinico(obj_ex["gasometrias_arteriais"])
+        )
+    if obj_ex.get("gasometrias_venosas"):
+        paciente["exames_gasometrias_venosas"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_gasometrias_venosas", ""), formatar_campo_clinico(obj_ex["gasometrias_venosas"])
+        )
+    if obj_ex.get("gasometrias"):
+        paciente["exames_gasometrias_arteriais"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_gasometrias_arteriais", ""), formatar_campo_clinico(obj_ex["gasometrias"])
+        )
+    if obj_ex.get("laboratoriais"):
+        paciente["exames_laboratoriais"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_laboratoriais", ""), formatar_campo_clinico(obj_ex["laboratoriais"])
+        )
+    if obj_ex.get("culturas"):
+        paciente["exames_culturas"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_culturas", ""), formatar_campo_clinico(obj_ex["culturas"])
+        )
+    if obj_ex.get("outros"):
+        paciente["exames"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames", ""), formatar_campo_clinico(obj_ex["outros"])
+        )
+    if isinstance(obj_ex.get("serie"), list):
+        existentes = {(r.get("data"), r.get("exame"), str(r.get("valor"))) for r in paciente["exames_serie"]}
+        for item in obj_ex["serie"]:
+            if not isinstance(item, dict):
+                continue
+            dt_s = str(item.get("data") or "").strip()
+            ex_s = str(item.get("exame") or "").strip()
+            val_s = str(item.get("valor") or "").strip()
+            ori_s = str(item.get("origem") or "extraído").strip()
+            if dt_s and ex_s and _parse_numero_curva(val_s) is not None:
+                chave = (dt_s, ex_s, val_s)
+                if chave not in existentes:
+                    paciente["exames_serie"].append({"data": dt_s, "exame": ex_s, "valor": val_s, "origem": ori_s})
+                    existentes.add(chave)
 
 def interpretar_prescricao_pdf_e_anotacoes(texto_pdf, paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
@@ -809,18 +911,49 @@ def gerar_interpretacao_farmacos(paciente, dados):
 def gerar_mnemonico_caso(paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
     prompt = f"""
-    Monte o mnemônico **CASO** de forma concisa, estruturada e fiel aos dados do prontuário (sem inventar dados):
-    - **C — Contexto / Queixa**:
-    - **A — Achados (exame físico e exames)**:
-    - **S — Síntese / Hipóteses diagnósticas**:
-    - **O — Orientação / Conduta (prescrição, metas e pendências)**:
+    Monte o mnemônico **CASO** (Clínica | Achados | Suporte terapêutico | Origem da doença) EXATAMENTE neste formato Markdown, sem inventar dados que não estejam no prontuário:
 
+    ## Mnemônico: CASO (Clínica | Achados | Suporte terapêutico | Origem da doença)
+
+    ### C — CLÍNICA DO PACIENTE
+    - **Identificação:** ...
+    - **HDA (sintética):** ...
+    - **Comorbidades:** ...
+    - **Cirurgias prévias:** ...
+    - **Evolução clínica:**
+      | Data | Resumo |
+      | :--- | :--- |
+      | ... | ... |
+
+    ### A — ACHADOS COMPLEMENTARES
+    - **Hepatograma e coagulação / exames seriados:** organize em tabela Markdown (Data | BT (BD/BI) | TGO/TGP | GGT/FA | RNI, ou colunas compatíveis com os exames disponíveis)
+    - **Hemograma, função renal e marcadores inflamatórios:** tabela Markdown (Data | Hb/Ht | Leucócitos | Plaquetas | Na/K | Cr | PCR)
+    - **Tendência:** 1 frase resumindo a evolução laboratorial e sinais de alerta.
+    - **Marcadores tumorais / sorologias / autoimunidade:** se houver.
+    - **Imagem:** lista com data e achados.
+    - **Anatomopatológico:** se houver.
+
+    ### S — SUPORTE TERAPÊUTICO
+    - **Procedimentos realizados:**
+      | Data | Procedimento | Objetivo | Indicação | Achado |
+      | :--- | :--- | :--- | :--- | :--- |
+      | ... | ... | ... | ... | ... |
+    - **Prescrição vigente:**
+      | Medicação | Dose/via/frequência | Classe / mecanismo | Indicação no caso |
+      | :--- | :--- | :--- | :--- |
+      | ... | ... | ... | ... |
+    - **Condutas recentes e interconsultas:** se houver.
+
+    ### O — ORIGEM DA DOENÇA (resumo teórico)
+    Resumo fisiopatológico e clínico objetivo da doença principal (e de achados concomitantes relevantes, se houver), correlacionando com o caso.
+
+    DADOS DO PRONTUÁRIO:
     Paciente: {paciente.get('identificacao', '')}
-    Admissão: {(paciente.get('admissao') or '')[:2000]}
-    Evoluções: {(paciente.get('evolucao_livre') or '')[:2000]}
-    Exames: {combinar_exames_para_analise(paciente)[:2000]}
-    Prescrição: {combinar_prescricao_para_analise(paciente)[:2000]}
-    Procedimentos: {(paciente.get('procedimentos') or '')[:1200]}
+    Admissão: {(paciente.get('admissao') or '')[:3500]}
+    Evoluções: {(paciente.get('evolucao_livre') or '')[:3500]}
+    Exames: {combinar_exames_para_analise(paciente)[:4000]}
+    Prescrição: {combinar_prescricao_para_analise(paciente)[:3000]}
+    Procedimentos: {(paciente.get('procedimentos') or '')[:2000]}
     Fontes: {fontes_txt}
     """
     res = gerar_resposta_gemini(prompt)
@@ -974,24 +1107,6 @@ def parsear_gabarito_texto(texto_gab):
             mapa[str(int(m.group(1)))] = m.group(2).upper()
     return mapa
 
-def _aplicar_exames_extraidos(paciente, obj_ex):
-    if obj_ex.get("gasometrias"):
-        paciente["exames_gasometrias"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_gasometrias", ""), formatar_campo_clinico(obj_ex["gasometrias"])
-        )
-    if obj_ex.get("laboratoriais"):
-        paciente["exames_laboratoriais"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_laboratoriais", ""), formatar_campo_clinico(obj_ex["laboratoriais"])
-        )
-    if obj_ex.get("culturas"):
-        paciente["exames_culturas"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_culturas", ""), formatar_campo_clinico(obj_ex["culturas"])
-        )
-    if obj_ex.get("outros"):
-        paciente["exames"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames", ""), formatar_campo_clinico(obj_ex["outros"])
-        )
-
 def renderizar_prontuario_paciente(paciente, dados):
     normalizar_dados({"pacientes": [paciente]})
     st.subheader(f"Prontuário: {paciente['identificacao']}")
@@ -1049,12 +1164,15 @@ def renderizar_prontuario_paciente(paciente, dados):
                         st.rerun()
 
     with aba2:
-        evo_min_key = f"evo_minimizada_{paciente['id']}"
-        st.session_state.setdefault(evo_min_key, False)
+        evo_exp_key = f"evo_expandir_todas_{paciente['id']}"
+        st.session_state.setdefault(evo_exp_key, False)
         ce1, ce2 = st.columns([3.5, 1.5])
         ce1.markdown("### Evoluções")
-        if ce2.button("Expandir evoluções" if st.session_state[evo_min_key] else "Minimizar evoluções", key=f"btn_min_evo_{paciente['id']}"):
-            st.session_state[evo_min_key] = not st.session_state[evo_min_key]
+        if ce2.button(
+            "Minimizar todas" if st.session_state[evo_exp_key] else "Expandir todas",
+            key=f"btn_toggle_evo_{paciente['id']}"
+        ):
+            st.session_state[evo_exp_key] = not st.session_state[evo_exp_key]
             st.rerun()
 
         nova_evo = st.text_area(
@@ -1086,28 +1204,33 @@ def renderizar_prontuario_paciente(paciente, dados):
             salvar_dados(dados)
             st.rerun()
 
-        if not st.session_state[evo_min_key]:
-            busca_evo = st.text_input("Filtrar evoluções (data ou termo)", key=f"busca_evo_{paciente['id']}")
-            lista_evo = list(reversed(paciente.get("evolucoes_lista", [])))
-            if busca_evo.strip():
-                termo = busca_evo.strip().lower()
-                lista_evo = [
-                    e for e in lista_evo
-                    if termo in (e.get("texto", "") + " " + e.get("data_hora", "")).lower()
-                ]
-            for idx_e, evo in enumerate(lista_evo):
-                with st.container(border=True):
-                    ec1, ec2 = st.columns([5.2, 0.8])
-                    ec1.markdown(f"**{evo.get('data_hora', '')}** — {evo.get('texto', '')}")
-                    if ec2.button("✕", key=f"del_evo_{paciente['id']}_{evo.get('id', idx_e)}"):
-                        paciente["evolucoes_lista"] = [
-                            x for x in paciente["evolucoes_lista"] if x.get("id") != evo.get("id")
-                        ]
-                        sincronizar_texto_evolucoes(paciente)
-                        if salvar_dados(dados):
-                            st.rerun()
+        busca_evo = st.text_input("Filtrar evoluções (data ou termo)", key=f"busca_evo_{paciente['id']}")
+        lista_evo = list(reversed(paciente.get("evolucoes_lista", [])))
+        if busca_evo.strip():
+            termo = busca_evo.strip().lower()
+            lista_evo = [
+                e for e in lista_evo
+                if termo in (e.get("texto", "") + " " + e.get("data_hora", "")).lower()
+            ]
+
+        for idx_e, evo in enumerate(lista_evo):
+            previa = (evo.get("texto") or "").replace("\n", " ").strip()
+            if len(previa) > 75:
+                previa = previa[:75] + "..."
+            titulo_evo = f"{evo.get('data_hora', 'Sem data')} — {previa}"
+            with st.expander(titulo_evo, expanded=bool(st.session_state[evo_exp_key])):
+                st.markdown(evo.get("texto", ""))
+                if st.button("Excluir esta evolução", key=f"del_evo_{paciente['id']}_{evo.get('id', idx_e)}"):
+                    paciente["evolucoes_lista"] = [
+                        x for x in paciente["evolucoes_lista"] if x.get("id") != evo.get("id")
+                    ]
+                    sincronizar_texto_evolucoes(paciente)
+                    if salvar_dados(dados):
+                        st.rerun()
 
     with aba3:
+        _migrar_gasometrias_e_serie(paciente)
+
         with st.expander("Extrair exames de um PDF anexado", expanded=False):
             pdf_ex = st.file_uploader("Anexar PDF de exames", type=["pdf"], key=f"pdf_ex_{paciente['id']}")
             if st.button("Extrair Exames do PDF", key=f"btn_ex_{paciente['id']}") and pdf_ex:
@@ -1119,19 +1242,106 @@ def renderizar_prontuario_paciente(paciente, dados):
                         if salvar_dados(dados):
                             st.success("Exames extraídos e organizados.")
                             st.rerun()
-        if st.button("Puxar exames da admissão / exame físico", key=f"pull_ex_adm_{paciente['id']}"):
+
+        col_ex_btn1, col_ex_btn2 = st.columns(2)
+        if col_ex_btn1.button("Puxar exames da admissão", key=f"pull_ex_adm_{paciente['id']}"):
             obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
             if obj_ex:
                 _aplicar_exames_extraidos(paciente, obj_ex)
                 if salvar_dados(dados):
                     st.rerun()
+        if col_ex_btn2.button("Extrair curva dos exames e evoluções", key=f"pull_curva_all_{paciente['id']}"):
+            base_txt = "\n\n".join([
+                paciente.get("admissao", ""),
+                paciente.get("evolucao_livre", ""),
+                paciente.get("exames_gasometrias_arteriais", ""),
+                paciente.get("exames_gasometrias_venosas", ""),
+                paciente.get("exames_laboratoriais", ""),
+                paciente.get("exames", ""),
+            ])
+            obj_ex = extrair_exames_de_texto_clinico(base_txt)
+            if obj_ex:
+                _aplicar_exames_extraidos(paciente, obj_ex)
+                if salvar_dados(dados):
+                    st.success("Curva atualizada com os valores encontrados.")
+                    st.rerun()
 
-        paciente["exames_gasometrias"] = st.text_area("Gasometrias", value=paciente.get("exames_gasometrias", ""), height=105, key=f"gaso_{paciente['id']}")
+        cg1, cg2 = st.columns(2)
+        paciente["exames_gasometrias_arteriais"] = cg1.text_area(
+            "Gasometrias arteriais",
+            value=paciente.get("exames_gasometrias_arteriais", ""),
+            height=120,
+            key=f"gaso_art_{paciente['id']}"
+        )
+        paciente["exames_gasometrias_venosas"] = cg2.text_area(
+            "Gasometrias venosas",
+            value=paciente.get("exames_gasometrias_venosas", ""),
+            height=120,
+            key=f"gaso_ven_{paciente['id']}"
+        )
+
         paciente["exames_laboratoriais"] = st.text_area("Laboratório", value=paciente.get("exames_laboratoriais", ""), height=130, key=f"lab_{paciente['id']}")
         paciente["exames_culturas"] = st.text_area("Culturas", value=paciente.get("exames_culturas", ""), height=105, key=f"cult_{paciente['id']}")
         paciente["exames"] = st.text_area("Outros exames / imagem", value=paciente.get("exames", ""), height=105, key=f"out_ex_{paciente['id']}")
         if st.button("Salvar Exames", key=f"save_ex_{paciente['id']}") and salvar_dados(dados):
             st.success("Exames salvos.")
+
+        st.divider()
+        st.markdown("### Curva evolutiva de exames")
+
+        q1, q2, q3, q4, q5 = st.columns([1.2, 1.3, 1.1, 1.2, 1.0])
+        q_data = q1.text_input("Data (DD/MM/AAAA)", value=date.today().strftime("%d/%m/%Y"), key=f"curva_dt_{paciente['id']}")
+        q_tipo = q2.selectbox("Exame", EXAMES_CURVA_OPCOES, key=f"curva_tipo_{paciente['id']}")
+        q_custom = q3.text_input("Se 'Outro', qual?", key=f"curva_custom_{paciente['id']}")
+        q_valor = q4.text_input("Valor", placeholder="Ex.: 10.1 ou 1,20", key=f"curva_val_{paciente['id']}")
+        q_origem = q5.selectbox("Origem", ["lab", "arterial", "venosa"], key=f"curva_ori_{paciente['id']}")
+
+        if st.button("Adicionar à curva", key=f"add_curva_{paciente['id']}"):
+            nome_ex = (q_custom.strip() if q_tipo == "Outro" else q_tipo).strip()
+            if q_data.strip() and nome_ex and _parse_numero_curva(q_valor) is not None:
+                paciente["exames_serie"].append({
+                    "data": q_data.strip(),
+                    "exame": nome_ex,
+                    "valor": q_valor.strip(),
+                    "origem": q_origem,
+                })
+                if salvar_dados(dados):
+                    st.rerun()
+            else:
+                st.warning("Preencha data, exame e valor numérico.")
+
+        serie = paciente.get("exames_serie", [])
+        if serie:
+            exames_disp = sorted({r.get("exame", "") for r in serie if r.get("exame")})
+            sel_curvas = st.multiselect(
+                "Exames na curva (subindo/caindo)",
+                options=exames_disp,
+                default=exames_disp[:3],
+                key=f"ms_curvas_{paciente['id']}"
+            )
+            if sel_curvas:
+                registros_plot = []
+                for r in serie:
+                    if r.get("exame") not in sel_curvas:
+                        continue
+                    dt_obj = _parse_data_curva(r.get("data"))
+                    num_val = _parse_numero_curva(r.get("valor"))
+                    if dt_obj and num_val is not None:
+                        rotulo = f"{r.get('exame')} ({r.get('origem', 'lab')})"
+                        registros_plot.append({"data": dt_obj, "serie": rotulo, "valor": num_val})
+                if registros_plot:
+                    df_plot = pd.DataFrame(registros_plot).sort_values("data")
+                    pivot = df_plot.pivot_table(index="data", columns="serie", values="valor", aggfunc="last")
+                    st.line_chart(pivot)
+
+            with st.expander("Tabela de pontos da curva (remover se precisar)", expanded=False):
+                for idx_r, r in enumerate(list(serie)):
+                    rc1, rc2 = st.columns([5, 1])
+                    rc1.write(f"{r.get('data')} — **{r.get('exame')}** ({r.get('origem', 'lab')}): {r.get('valor')}")
+                    if rc2.button("✕", key=f"del_curva_{paciente['id']}_{idx_r}"):
+                        paciente["exames_serie"].pop(idx_r)
+                        if salvar_dados(dados):
+                            st.rerun()
 
     with aba4:
         migrar_prescricao_itens(paciente)
@@ -1245,14 +1455,17 @@ def renderizar_prontuario_paciente(paciente, dados):
                     paciente["sintese_caso"] = caso_txt
                     if salvar_dados(dados):
                         st.rerun()
-        paciente["sintese_caso"] = st.text_area(
-            "CASO",
-            value=paciente.get("sintese_caso", ""),
-            height=240,
-            key=f"txt_caso_{paciente['id']}"
-        )
-        if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
-            st.success("CASO salvo.")
+        if paciente.get("sintese_caso"):
+            st.markdown(paciente["sintese_caso"])
+        with st.expander("Editar texto do CASO", expanded=not bool(paciente.get("sintese_caso"))):
+            paciente["sintese_caso"] = st.text_area(
+                "CASO (Markdown)",
+                value=paciente.get("sintese_caso", ""),
+                height=260,
+                key=f"txt_caso_{paciente['id']}"
+            )
+            if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
+                st.success("CASO salvo.")
 
 
 dados = carregar_dados()
