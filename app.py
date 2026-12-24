@@ -711,6 +711,83 @@ def _acrescentar_texto_sem_duplicar(atual, novo):
         return n if not a else a
     return f"{a}\n\n{n}"
 
+def extrair_exames_de_texto_clinico(texto_fonte):
+    if not (texto_fonte or "").strip():
+        return None
+    prompt = f"""
+    Analise o texto de anamnese / exame físico / admissão abaixo e extraia APENAS os exames laboratoriais, gasométricos, microbiológicos ou de imagem mencionados explicitamente.
+    Retorne um JSON válido:
+    {{
+      "gasometrias": "",
+      "laboratoriais": "",
+      "culturas": "",
+      "outros": ""
+    }}
+    Não invente valores nem adicione comentários fora do JSON.
+
+    TEXTO:
+    {texto_fonte}
+    """
+    res = gerar_resposta_gemini(prompt)
+    if not res:
+        return None
+    try:
+        obj = json.loads(res.replace("```json", "").replace("```", "").strip())
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return {"outros": res.strip()}
+
+def interpretar_prescricao_pdf_e_anotacoes(texto_pdf, paciente, dados):
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
+    prompt = f"""
+    Leia o PDF de prescrição abaixo e retorne APENAS um JSON válido com:
+    {{
+      "presc_itens_cuidados_gerais": [],
+      "presc_itens_dieta": [],
+      "presc_itens_hidratacao": [],
+      "presc_itens_continuos": [],
+      "presc_itens_ev": [],
+      "presc_itens_vo_outras": [],
+      "presc_itens_sintomaticos": [],
+      "presc_itens_enfermagem": [],
+      "anotacoes_finais": "Texto curto e objetivo com interpretação clínica da prescrição, conferência RENAME/SUS, alertas de dose/ajuste renal/hepático, interações e pendências."
+    }}
+    Não invente itens que não estejam no PDF.
+
+    Contexto do paciente: {paciente.get('identificacao', '')} | Admissão: {(paciente.get('admissao') or '')[:1200]}
+    Referências: {fontes_txt}
+
+    PDF DA PRESCRIÇÃO:
+    {texto_pdf}
+    """
+    res = gerar_resposta_gemini(prompt)
+    if not res:
+        return None
+    try:
+        obj = json.loads(res.replace("```json", "").replace("```", "").strip())
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return {"anotacoes_finais": res.strip()}
+
+def gerar_anotacoes_finais_prescricao(paciente, dados):
+    presc_txt = combinar_prescricao_para_analise(paciente)
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
+    prompt = f"""
+    Faça anotações finais concisas e críticas sobre a prescrição abaixo, correlacionando com o caso clínico e diretrizes RENAME/SUS (sem inventar dados):
+    - Adequação às hipóteses e metas clínicas
+    - Pontos de atenção (ajuste renal/hepático, diluição, infusão, profilaxias, alergias)
+    - Sugestões de conferência / revisão
+
+    Paciente: {paciente.get('identificacao', '')}
+    Admissão: {(paciente.get('admissao') or '')[:2000]}
+    Exames: {combinar_exames_para_analise(paciente)[:2000]}
+    Prescrição:
+    {presc_txt}
+    Fontes: {fontes_txt}
+    """
+    res = gerar_resposta_gemini(prompt)
+    return res.strip() if res else None
+
 def atualizar_resumo_soap(paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=15000)
     prompt_soap = f"""
@@ -859,6 +936,24 @@ def parsear_gabarito_texto(texto_gab):
             mapa[str(int(m.group(1)))] = m.group(2).upper()
     return mapa
 
+def _aplicar_exames_extraidos(paciente, obj_ex):
+    if obj_ex.get("gasometrias"):
+        paciente["exames_gasometrias"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_gasometrias", ""), formatar_campo_clinico(obj_ex["gasometrias"])
+        )
+    if obj_ex.get("laboratoriais"):
+        paciente["exames_laboratoriais"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_laboratoriais", ""), formatar_campo_clinico(obj_ex["laboratoriais"])
+        )
+    if obj_ex.get("culturas"):
+        paciente["exames_culturas"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames_culturas", ""), formatar_campo_clinico(obj_ex["culturas"])
+        )
+    if obj_ex.get("outros"):
+        paciente["exames"] = _acrescentar_texto_sem_duplicar(
+            paciente.get("exames", ""), formatar_campo_clinico(obj_ex["outros"])
+        )
+
 def renderizar_prontuario_paciente(paciente, dados):
     normalizar_dados({"pacientes": [paciente]})
     st.subheader(f"Prontuário: {paciente['identificacao']}")
@@ -902,9 +997,18 @@ def renderizar_prontuario_paciente(paciente, dados):
                         if salvar_dados(dados):
                             st.success("Admissão extraída e salva.")
                             st.rerun()
-        paciente["admissao"] = st.text_area("Admissão", value=paciente.get("admissao", ""), height=220, key=f"adm_{paciente['id']}")
-        if st.button("Salvar Admissão", key=f"save_adm_{paciente['id']}") and salvar_dados(dados):
+        paciente["admissao"] = st.text_area("Admissão (Anamnese e Exame Físico)", value=paciente.get("admissao", ""), height=220, key=f"adm_{paciente['id']}")
+        col_a1, col_a2 = st.columns([1.2, 1.8])
+        if col_a1.button("Salvar Admissão", key=f"save_adm_{paciente['id']}") and salvar_dados(dados):
             st.success("Admissão salva.")
+        if col_a2.button("Extrair exames da anamnese / exame físico", key=f"ext_ex_adm_{paciente['id']}"):
+            with st.spinner("Extraindo exames mencionados na admissão..."):
+                obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
+                if obj_ex:
+                    _aplicar_exames_extraidos(paciente, obj_ex)
+                    if salvar_dados(dados):
+                        st.success("Exames extraídos e enviados para a aba Exames.")
+                        st.rerun()
 
     with aba2:
         nova_evo = st.text_area("Nova evolução", height=110, key=f"nova_evo_{paciente['id']}")
@@ -929,29 +1033,95 @@ def renderizar_prontuario_paciente(paciente, dados):
             if st.button("Extrair Exames do PDF", key=f"btn_ex_{paciente['id']}") and pdf_ex:
                 txt_ex, _ = extrair_texto_pdf(pdf_ex, max_paginas=50, max_chars=50000)
                 if txt_ex.strip():
-                    res_ex = gerar_resposta_gemini(f"Organize gasometrias, laboratoriais e culturas do PDF sem inventar dados:\n{txt_ex}")
-                    if res_ex:
-                        paciente["exames_laboratoriais"] = _acrescentar_texto_sem_duplicar(paciente.get("exames_laboratoriais", ""), res_ex.strip())
+                    obj_ex = extrair_exames_de_texto_clinico(txt_ex)
+                    if obj_ex:
+                        _aplicar_exames_extraidos(paciente, obj_ex)
                         if salvar_dados(dados):
+                            st.success("Exames extraídos e organizados.")
                             st.rerun()
-        paciente["exames_gasometrias"] = st.text_area("Gasometrias", value=paciente.get("exames_gasometrias", ""), height=110, key=f"gaso_{paciente['id']}")
-        paciente["exames_laboratoriais"] = st.text_area("Laboratório", value=paciente.get("exames_laboratoriais", ""), height=140, key=f"lab_{paciente['id']}")
-        paciente["exames_culturas"] = st.text_area("Culturas", value=paciente.get("exames_culturas", ""), height=110, key=f"cult_{paciente['id']}")
+        if st.button("Puxar exames da admissão / exame físico", key=f"pull_ex_adm_{paciente['id']}"):
+            obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
+            if obj_ex:
+                _aplicar_exames_extraidos(paciente, obj_ex)
+                if salvar_dados(dados):
+                    st.rerun()
+
+        paciente["exames_gasometrias"] = st.text_area("Gasometrias", value=paciente.get("exames_gasometrias", ""), height=105, key=f"gaso_{paciente['id']}")
+        paciente["exames_laboratoriais"] = st.text_area("Laboratório", value=paciente.get("exames_laboratoriais", ""), height=130, key=f"lab_{paciente['id']}")
+        paciente["exames_culturas"] = st.text_area("Culturas", value=paciente.get("exames_culturas", ""), height=105, key=f"cult_{paciente['id']}")
+        paciente["exames"] = st.text_area("Outros exames / imagem", value=paciente.get("exames", ""), height=105, key=f"out_ex_{paciente['id']}")
         if st.button("Salvar Exames", key=f"save_ex_{paciente['id']}") and salvar_dados(dados):
             st.success("Exames salvos.")
 
     with aba4:
         migrar_prescricao_itens(paciente)
+
+        with st.expander("Anexar PDF da prescrição (preenche categorias + anotações finais)", expanded=False):
+            pdf_presc = st.file_uploader("Anexar PDF da prescrição", type=["pdf"], key=f"pdf_presc_{paciente['id']}")
+            modo_presc = st.radio(
+                "Como aplicar nos tópicos:",
+                ["Acrescentar aos itens existentes", "Substituir itens atuais"],
+                horizontal=True,
+                key=f"modo_presc_{paciente['id']}"
+            )
+            if st.button("Extrair Prescrição e Interpretar PDF", key=f"btn_presc_pdf_{paciente['id']}") and pdf_presc:
+                txt_p, _ = extrair_texto_pdf(pdf_presc, max_paginas=50, max_chars=45000)
+                if txt_p.strip():
+                    with st.spinner("Extraindo prescrição e gerando interpretação..."):
+                        obj_p = interpretar_prescricao_pdf_e_anotacoes(txt_p, paciente, dados)
+                        if obj_p:
+                            for chave, _, _ in CATEGORIAS_PRESCRICAO_PADRAO:
+                                itens_novos = [
+                                    normalizar_texto_prescricao(x)
+                                    for x in (obj_p.get(chave) or [])
+                                    if str(x).strip()
+                                ]
+                                if itens_novos:
+                                    if modo_presc.startswith("Substituir"):
+                                        paciente[chave] = itens_novos
+                                    else:
+                                        existentes = list(paciente.get(chave, []))
+                                        for it in itens_novos:
+                                            if it not in existentes:
+                                                existentes.append(it)
+                                        paciente[chave] = existentes
+                            anot = str(obj_p.get("anotacoes_finais") or "").strip()
+                            if anot:
+                                paciente["justificativa_prescricao"] = anot
+                            _, txt_mod = montar_modelo_prescricao(paciente)
+                            paciente["prescricao_modelo"] = txt_mod
+                            if salvar_dados(dados):
+                                st.success("Prescrição preenchida e anotações finais salvas.")
+                                st.rerun()
+
         for chave, titulo, ph in CATEGORIAS_PRESCRICAO_PADRAO:
             val_atual = "\n".join(paciente.get(chave, []))
             novo_val = st.text_area(titulo, value=val_atual, placeholder=ph, height=85, key=f"presc_{paciente['id']}_{chave}")
             paciente[chave] = [normalizar_texto_prescricao(x) for x in novo_val.splitlines() if x.strip()]
-        if st.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}"):
+
+        cp1, cp2 = st.columns([1.2, 1.8])
+        if cp1.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}"):
             md_mod, txt_mod = montar_modelo_prescricao(paciente)
             paciente["prescricao_modelo"] = txt_mod
             if salvar_dados(dados):
                 st.success("Prescrição salva.")
-                st.markdown(md_mod)
+                st.markdown(f'<div class="modelo-prescricao-box">{md_mod}</div>', unsafe_allow_html=True)
+        if cp2.button("Gerar anotações finais da prescrição", key=f"gen_anot_presc_{paciente['id']}"):
+            _, txt_mod = montar_modelo_prescricao(paciente)
+            paciente["prescricao_modelo"] = txt_mod
+            with st.spinner("Interpretando prescrição..."):
+                anot = gerar_anotacoes_finais_prescricao(paciente, dados)
+                if anot:
+                    paciente["justificativa_prescricao"] = anot
+                    if salvar_dados(dados):
+                        st.rerun()
+
+        if paciente.get("justificativa_prescricao"):
+            st.markdown("### Anotações finais / Interpretação da prescrição")
+            st.markdown(
+                f'<div class="modelo-prescricao-box">{paciente["justificativa_prescricao"]}</div>',
+                unsafe_allow_html=True
+            )
 
     with aba5:
         paciente["procedimentos"] = st.text_area("Procedimentos e Laudos", value=paciente.get("procedimentos", ""), height=160, key=f"proc_{paciente['id']}")
