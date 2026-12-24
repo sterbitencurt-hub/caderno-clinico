@@ -908,6 +908,26 @@ def gerar_interpretacao_farmacos(paciente, dados):
     res = gerar_resposta_gemini(prompt)
     return res.strip() if res else None
 
+def gerar_interpretacao_caso(paciente, dados):
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
+    prompt = f"""
+    Faça uma interpretação clínica profunda, objetiva e estruturada do caso abaixo (sem inventar dados):
+    - **Síndrome principal e fisiopatologia integrada**
+    - **Leitura crítica dos exames e tendências** (incluindo sinais de alerta / descompensação)
+    - **Coerência terapêutica** (o que está bem coberto vs. possíveis lacunas ou riscos)
+    - **Próximos passos / estadiamento / pendências**
+
+    Paciente: {paciente.get('identificacao', '')}
+    CASO: {(paciente.get('sintese_caso') or '')[:3000]}
+    Admissão: {(paciente.get('admissao') or '')[:2000]}
+    Evoluções: {(paciente.get('evolucao_livre') or '')[:2000]}
+    Exames: {combinar_exames_para_analise(paciente)[:2500]}
+    Prescrição: {combinar_prescricao_para_analise(paciente)[:2000]}
+    Fontes: {fontes_txt}
+    """
+    res = gerar_resposta_gemini(prompt)
+    return res.strip() if res else None
+
 def gerar_mnemonico_caso(paciente, dados):
     fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
     prompt = f"""
@@ -1384,21 +1404,26 @@ def renderizar_prontuario_paciente(paciente, dados):
                                 st.success("Prescrição preenchida e anotações finais salvas.")
                                 st.rerun()
 
+        presc_alterada = False
         for chave, titulo, ph in CATEGORIAS_PRESCRICAO_PADRAO:
             val_atual = "\n".join(paciente.get(chave, []))
             novo_val = st.text_area(titulo, value=val_atual, placeholder=ph, height=85, key=f"presc_{paciente['id']}_{chave}")
-            paciente[chave] = [normalizar_texto_prescricao(x) for x in novo_val.splitlines() if x.strip()]
+            itens_novos = [normalizar_texto_prescricao(x) for x in novo_val.splitlines() if x.strip()]
+            if itens_novos != paciente.get(chave, []):
+                presc_alterada = True
+            paciente[chave] = itens_novos
+
+        md_mod, txt_mod = montar_modelo_prescricao(paciente)
+        paciente["prescricao_modelo"] = txt_mod
+        if presc_alterada:
+            st.session_state[f"cache_dados_supabase"] = dados
 
         cp1, cp2, cp3 = st.columns([1.1, 1.4, 1.4])
         if cp1.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}"):
-            md_mod, txt_mod = montar_modelo_prescricao(paciente)
-            paciente["prescricao_modelo"] = txt_mod
             if salvar_dados(dados):
                 st.success("Prescrição salva.")
-                st.markdown(f'<div class="modelo-prescricao-box">{md_mod}</div>', unsafe_allow_html=True)
+                st.rerun()
         if cp2.button("Anotações finais", key=f"gen_anot_presc_{paciente['id']}"):
-            _, txt_mod = montar_modelo_prescricao(paciente)
-            paciente["prescricao_modelo"] = txt_mod
             with st.spinner("Gerando anotações finais..."):
                 anot = gerar_anotacoes_finais_prescricao(paciente, dados)
                 if anot:
@@ -1406,8 +1431,6 @@ def renderizar_prontuario_paciente(paciente, dados):
                     if salvar_dados(dados):
                         st.rerun()
         if cp3.button("Interpretar fármacos", key=f"gen_interp_farm_{paciente['id']}"):
-            _, txt_mod = montar_modelo_prescricao(paciente)
-            paciente["prescricao_modelo"] = txt_mod
             with st.spinner("Interpretando fármacos..."):
                 interp = gerar_interpretacao_farmacos(paciente, dados)
                 if interp:
@@ -1415,8 +1438,17 @@ def renderizar_prontuario_paciente(paciente, dados):
                     if salvar_dados(dados):
                         st.rerun()
 
+        st.divider()
+        st.markdown("### Prescrição completa (atualizada ao preencher)")
+        if md_mod:
+            st.markdown(f'<div class="modelo-prescricao-box">{md_mod}</div>', unsafe_allow_html=True)
+            with st.expander("Copiar prescrição completa (texto puro)", expanded=False):
+                st.code(txt_mod, language="text")
+        else:
+            st.caption("Preencha qualquer categoria acima ou anexe um PDF para gerar a prescrição completa.")
+
         if paciente.get("justificativa_prescricao"):
-            st.markdown("### Anotações finais / Interpretação da prescrição")
+            st.markdown("### Interpretação da prescrição / Anotações finais")
             st.markdown(
                 f'<div class="modelo-prescricao-box">{paciente["justificativa_prescricao"]}</div>',
                 unsafe_allow_html=True
@@ -1448,13 +1480,22 @@ def renderizar_prontuario_paciente(paciente, dados):
 
     with aba6:
         st.markdown("### Mnemônico CASO")
-        if st.button("Gerar / Atualizar CASO", type="primary", key=f"gen_caso_{paciente['id']}"):
+        cc1, cc2 = st.columns([1.4, 1.6])
+        if cc1.button("Gerar / Atualizar CASO", type="primary", key=f"gen_caso_{paciente['id']}"):
             with st.spinner("Gerando mnemônico CASO..."):
                 caso_txt = gerar_mnemonico_caso(paciente, dados)
                 if caso_txt:
                     paciente["sintese_caso"] = caso_txt
                     if salvar_dados(dados):
                         st.rerun()
+        if cc2.button("Gerar / Atualizar Interpretação do Caso", key=f"gen_interp_caso_{paciente['id']}"):
+            with st.spinner("Interpretando caso..."):
+                interp_caso = gerar_interpretacao_caso(paciente, dados)
+                if interp_caso:
+                    paciente["interpretacao_caso"] = interp_caso
+                    if salvar_dados(dados):
+                        st.rerun()
+
         if paciente.get("sintese_caso"):
             st.markdown(paciente["sintese_caso"])
         with st.expander("Editar texto do CASO", expanded=not bool(paciente.get("sintese_caso"))):
@@ -1466,6 +1507,23 @@ def renderizar_prontuario_paciente(paciente, dados):
             )
             if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
                 st.success("CASO salvo.")
+
+        st.divider()
+        st.markdown("### Interpretação do caso")
+        if paciente.get("interpretacao_caso"):
+            st.markdown(
+                f'<div class="modelo-prescricao-box">{paciente["interpretacao_caso"]}</div>',
+                unsafe_allow_html=True
+            )
+        with st.expander("Editar interpretação do caso", expanded=False):
+            paciente["interpretacao_caso"] = st.text_area(
+                "Interpretação do caso",
+                value=paciente.get("interpretacao_caso", ""),
+                height=180,
+                key=f"txt_interp_caso_{paciente['id']}"
+            )
+            if st.button("Salvar interpretação do caso", key=f"save_interp_caso_{paciente['id']}") and salvar_dados(dados):
+                st.success("Interpretação do caso salva.")
 
 
 dados = carregar_dados()
