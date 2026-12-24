@@ -613,6 +613,7 @@ def normalizar_dados(dados):
         p.setdefault("resumo_soap", "")
         p.setdefault("resumo_evolucoes", "")
         p.setdefault("justificativa_prescricao", "")
+        p.setdefault("interpretacao_farmacos", "")
         p.setdefault("exames_serie", [])
         p.setdefault("exames_gasometrias", "")
         p.setdefault("exames_laboratoriais", "")
@@ -783,6 +784,43 @@ def gerar_anotacoes_finais_prescricao(paciente, dados):
     Exames: {combinar_exames_para_analise(paciente)[:2000]}
     Prescrição:
     {presc_txt}
+    Fontes: {fontes_txt}
+    """
+    res = gerar_resposta_gemini(prompt)
+    return res.strip() if res else None
+
+def gerar_interpretacao_farmacos(paciente, dados):
+    presc_txt = combinar_prescricao_para_analise(paciente)
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=10000)
+    prompt = f"""
+    Explique de forma rápida, clara e objetiva cada fármaco/item relevante da prescrição abaixo no formato:
+    - **[Nome do fármaco]**: o que é / classe → para que serve → por que este paciente está usando (correlacionando com admissão, exames e SOAP, sem inventar dados).
+
+    Paciente: {paciente.get('identificacao', '')}
+    Admissão: {(paciente.get('admissao') or '')[:1500]}
+    Exames: {combinar_exames_para_analise(paciente)[:1500]}
+    Prescrição:
+    {presc_txt}
+    Fontes: {fontes_txt}
+    """
+    res = gerar_resposta_gemini(prompt)
+    return res.strip() if res else None
+
+def gerar_mnemonico_caso(paciente, dados):
+    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
+    prompt = f"""
+    Monte o mnemônico **CASO** de forma concisa, estruturada e fiel aos dados do prontuário (sem inventar dados):
+    - **C — Contexto / Queixa**:
+    - **A — Achados (exame físico e exames)**:
+    - **S — Síntese / Hipóteses diagnósticas**:
+    - **O — Orientação / Conduta (prescrição, metas e pendências)**:
+
+    Paciente: {paciente.get('identificacao', '')}
+    Admissão: {(paciente.get('admissao') or '')[:2000]}
+    Evoluções: {(paciente.get('evolucao_livre') or '')[:2000]}
+    Exames: {combinar_exames_para_analise(paciente)[:2000]}
+    Prescrição: {combinar_prescricao_para_analise(paciente)[:2000]}
+    Procedimentos: {(paciente.get('procedimentos') or '')[:1200]}
     Fontes: {fontes_txt}
     """
     res = gerar_resposta_gemini(prompt)
@@ -973,8 +1011,8 @@ def renderizar_prontuario_paciente(paciente, dados):
         if not st.session_state[soap_min_key] and paciente.get("resumo_soap"):
             st.markdown(paciente["resumo_soap"])
 
-    aba1, aba2, aba3, aba4, aba5 = st.tabs([
-        "Admissão", "Evoluções", "Exames", "Prescrições", "Procedimentos & Fotos"
+    aba1, aba2, aba3, aba4, aba5, aba6 = st.tabs([
+        "Admissão", "Evoluções", "Exames", "Prescrições", "Procedimentos & Fotos", "CASO"
     ])
 
     with aba1:
@@ -1011,21 +1049,63 @@ def renderizar_prontuario_paciente(paciente, dados):
                         st.rerun()
 
     with aba2:
-        nova_evo = st.text_area("Nova evolução", height=110, key=f"nova_evo_{paciente['id']}")
-        if st.button("Adicionar Evolução e Atualizar SOAP", key=f"add_evo_{paciente['id']}") and nova_evo.strip():
-            dt_evo = extrair_data_do_texto(nova_evo, date.today())
-            paciente["evolucoes_lista"].append({
-                "id": f"evo_{datetime.utcnow().timestamp()}".replace(".", "_"),
-                "data_hora": f"{dt_evo.strftime('%d/%m/%Y')} {datetime.now().strftime('%H:%M')}",
-                "texto": nova_evo.strip()
-            })
+        evo_min_key = f"evo_minimizada_{paciente['id']}"
+        st.session_state.setdefault(evo_min_key, False)
+        ce1, ce2 = st.columns([3.5, 1.5])
+        ce1.markdown("### Evoluções")
+        if ce2.button("Expandir evoluções" if st.session_state[evo_min_key] else "Minimizar evoluções", key=f"btn_min_evo_{paciente['id']}"):
+            st.session_state[evo_min_key] = not st.session_state[evo_min_key]
+            st.rerun()
+
+        nova_evo = st.text_area(
+            "Adicionar evolução(ões) — uma por linha ou separadas por linha em branco",
+            height=130,
+            key=f"nova_evo_{paciente['id']}"
+        )
+        modo_lote_evo = st.radio(
+            "Como dividir ao adicionar:",
+            ["Por bloco (linha em branco)", "Cada linha como uma evolução"],
+            horizontal=True,
+            key=f"modo_lote_evo_{paciente['id']}"
+        )
+        if st.button("Adicionar Evolução(ões) e Atualizar SOAP", key=f"add_evo_{paciente['id']}") and nova_evo.strip():
+            if modo_lote_evo.startswith("Por bloco"):
+                blocos_evo = [b.strip() for b in re.split(r"\n\s*\n+", nova_evo.strip()) if b.strip()]
+            else:
+                blocos_evo = [l.strip() for l in nova_evo.strip().splitlines() if l.strip()]
+            for bloco in blocos_evo:
+                dt_evo = extrair_data_do_texto(bloco, date.today())
+                paciente["evolucoes_lista"].append({
+                    "id": f"evo_{datetime.utcnow().timestamp()}_{len(paciente['evolucoes_lista'])}".replace(".", "_"),
+                    "data_hora": f"{dt_evo.strftime('%d/%m/%Y')} {datetime.now().strftime('%H:%M')}",
+                    "texto": bloco
+                })
             sincronizar_texto_evolucoes(paciente)
             salvar_dados(dados)
             atualizar_resumo_soap(paciente, dados)
             salvar_dados(dados)
             st.rerun()
-        for evo in paciente.get("evolucoes_lista", []):
-            st.markdown(f"**{evo.get('data_hora', '')}** — {evo.get('texto', '')}")
+
+        if not st.session_state[evo_min_key]:
+            busca_evo = st.text_input("Filtrar evoluções (data ou termo)", key=f"busca_evo_{paciente['id']}")
+            lista_evo = list(reversed(paciente.get("evolucoes_lista", [])))
+            if busca_evo.strip():
+                termo = busca_evo.strip().lower()
+                lista_evo = [
+                    e for e in lista_evo
+                    if termo in (e.get("texto", "") + " " + e.get("data_hora", "")).lower()
+                ]
+            for idx_e, evo in enumerate(lista_evo):
+                with st.container(border=True):
+                    ec1, ec2 = st.columns([5.2, 0.8])
+                    ec1.markdown(f"**{evo.get('data_hora', '')}** — {evo.get('texto', '')}")
+                    if ec2.button("✕", key=f"del_evo_{paciente['id']}_{evo.get('id', idx_e)}"):
+                        paciente["evolucoes_lista"] = [
+                            x for x in paciente["evolucoes_lista"] if x.get("id") != evo.get("id")
+                        ]
+                        sincronizar_texto_evolucoes(paciente)
+                        if salvar_dados(dados):
+                            st.rerun()
 
     with aba3:
         with st.expander("Extrair exames de um PDF anexado", expanded=False):
@@ -1099,20 +1179,29 @@ def renderizar_prontuario_paciente(paciente, dados):
             novo_val = st.text_area(titulo, value=val_atual, placeholder=ph, height=85, key=f"presc_{paciente['id']}_{chave}")
             paciente[chave] = [normalizar_texto_prescricao(x) for x in novo_val.splitlines() if x.strip()]
 
-        cp1, cp2 = st.columns([1.2, 1.8])
+        cp1, cp2, cp3 = st.columns([1.1, 1.4, 1.4])
         if cp1.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}"):
             md_mod, txt_mod = montar_modelo_prescricao(paciente)
             paciente["prescricao_modelo"] = txt_mod
             if salvar_dados(dados):
                 st.success("Prescrição salva.")
                 st.markdown(f'<div class="modelo-prescricao-box">{md_mod}</div>', unsafe_allow_html=True)
-        if cp2.button("Gerar anotações finais da prescrição", key=f"gen_anot_presc_{paciente['id']}"):
+        if cp2.button("Anotações finais", key=f"gen_anot_presc_{paciente['id']}"):
             _, txt_mod = montar_modelo_prescricao(paciente)
             paciente["prescricao_modelo"] = txt_mod
-            with st.spinner("Interpretando prescrição..."):
+            with st.spinner("Gerando anotações finais..."):
                 anot = gerar_anotacoes_finais_prescricao(paciente, dados)
                 if anot:
                     paciente["justificativa_prescricao"] = anot
+                    if salvar_dados(dados):
+                        st.rerun()
+        if cp3.button("Interpretar fármacos", key=f"gen_interp_farm_{paciente['id']}"):
+            _, txt_mod = montar_modelo_prescricao(paciente)
+            paciente["prescricao_modelo"] = txt_mod
+            with st.spinner("Interpretando fármacos..."):
+                interp = gerar_interpretacao_farmacos(paciente, dados)
+                if interp:
+                    paciente["interpretacao_farmacos"] = interp
                     if salvar_dados(dados):
                         st.rerun()
 
@@ -1120,6 +1209,13 @@ def renderizar_prontuario_paciente(paciente, dados):
             st.markdown("### Anotações finais / Interpretação da prescrição")
             st.markdown(
                 f'<div class="modelo-prescricao-box">{paciente["justificativa_prescricao"]}</div>',
+                unsafe_allow_html=True
+            )
+
+        if paciente.get("interpretacao_farmacos"):
+            st.markdown("### Interpretação dos fármacos")
+            st.markdown(
+                f'<div class="modelo-prescricao-box">{paciente["interpretacao_farmacos"]}</div>',
                 unsafe_allow_html=True
             )
 
@@ -1139,6 +1235,24 @@ def renderizar_prontuario_paciente(paciente, dados):
                 url = obter_url_foto(item.get("caminho"))
                 if url:
                     cols[idx % 3].image(url, caption=item.get("nome", "Foto"), use_container_width=True)
+
+    with aba6:
+        st.markdown("### Mnemônico CASO")
+        if st.button("Gerar / Atualizar CASO", type="primary", key=f"gen_caso_{paciente['id']}"):
+            with st.spinner("Gerando mnemônico CASO..."):
+                caso_txt = gerar_mnemonico_caso(paciente, dados)
+                if caso_txt:
+                    paciente["sintese_caso"] = caso_txt
+                    if salvar_dados(dados):
+                        st.rerun()
+        paciente["sintese_caso"] = st.text_area(
+            "CASO",
+            value=paciente.get("sintese_caso", ""),
+            height=240,
+            key=f"txt_caso_{paciente['id']}"
+        )
+        if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
+            st.success("CASO salvo.")
 
 
 dados = carregar_dados()
