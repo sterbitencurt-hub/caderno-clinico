@@ -167,6 +167,20 @@ CRONOGRAMA = {
     ],
 }
 
+# Divide automaticamente assuntos com muitas aulas em duas linhas no cronograma.
+LIMITE_AULAS = 10
+
+for area, itens in CRONOGRAMA.items():
+    divididos = []
+    for bloco, nome, aulas in itens:
+        if len(aulas) >= LIMITE_AULAS:
+            meio = (len(aulas) + 1) // 2
+            divididos.append([bloco, nome, aulas[:meio]])
+            divididos.append([bloco, f"{nome} (parte 2)", aulas[meio:]])
+        else:
+            divididos.append([bloco, nome, aulas])
+    CRONOGRAMA[area] = divididos
+
 MODELOS_GEMINI = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
 # Para texto, o modelo "lite" vem primeiro por ser o mais rápido
 MODELOS_RAPIDOS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
@@ -1351,22 +1365,31 @@ def tela_questoes(dados):
 # ---------------------------------------------------------------- Cronograma
 
 INTERVALOS = {"Fácil": 30, "Médio": 15, "Difícil": 7}
-TOTAL_REVISOES = 8
+TOTAL_REVISOES = 20
 
 
 def datas_revisao(reg):
-    """(data, feita) das 8 revisões. As pendentes contam a partir da última vez que você revisou."""
+    """Retorna (data, feita) para cada revisão; as pendentes contam da última revisão."""
     feitas = [date.fromisoformat(d) for d in reg.get("revisoes", [])]
     saida = [(d, True) for d in feitas]
     passo = INTERVALOS.get(reg.get("dificuldade"))
-    base = feitas[-1] if feitas else (date.fromisoformat(reg["vi_em"]) if reg.get("vi_em") else None)
+    base = feitas[-1] if feitas else (
+        date.fromisoformat(reg["vi_em"]) if reg.get("vi_em") else None
+    )
     if passo and base and reg.get("vi_em"):
-        saida += [(base + timedelta(days=passo * k), False) for k in range(1, TOTAL_REVISOES - len(feitas) + 1)]
+        restantes = max(0, TOTAL_REVISOES - len(feitas))
+        saida += [
+            (base + timedelta(days=passo * k), False)
+            for k in range(1, restantes + 1)
+        ]
     return saida
 
 
 def dias_sem_ver(reg):
-    datas = [d for d in [reg.get("vi_em"), reg.get("li_em"), *reg.get("revisoes", [])] if d]
+    datas = [
+        d for d in [reg.get("vi_em"), reg.get("li_em"), *reg.get("revisoes", [])]
+        if d
+    ]
     return (hoje() - date.fromisoformat(max(datas))).days if datas else None
 
 
@@ -1383,9 +1406,12 @@ def link_google_agenda(titulo, reg):
     datas = datas_agenda(reg)
     if not datas:
         return None
-    passo = INTERVALOS[reg["dificuldade"]]
+    passo = INTERVALOS.get(reg.get("dificuldade"))
+    if not passo:
+        return None
     return "https://calendar.google.com/calendar/render?" + urlencode({
-        "action": "TEMPLATE", "text": f"Revisar: {titulo}",
+        "action": "TEMPLATE",
+        "text": f"Revisar: {titulo}",
         "dates": f"{datas[0]:%Y%m%d}/{datas[0] + timedelta(days=1):%Y%m%d}",
         "recur": f"RRULE:FREQ=DAILY;INTERVAL={passo};COUNT={len(datas)}",
     })
@@ -1394,104 +1420,293 @@ def link_google_agenda(titulo, reg):
 def arquivo_agenda(itens):
     linhas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Caderno Clinico//PT"]
     for chave, titulo, reg in itens:
-        for n, d in enumerate(datas_agenda(reg), start=len(reg.get("revisoes", [])) + 1):
-            nome = f"Revisão {n}: {titulo}".replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
-            linhas += ["BEGIN:VEVENT", f"UID:{uuid5(NAMESPACE_URL, chave + str(n))}@caderno",
-                       f"DTSTAMP:{datetime.utcnow():%Y%m%dT%H%M%SZ}", f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
-                       f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}", f"SUMMARY:{nome}", "END:VEVENT"]
+        for n, d in enumerate(
+            datas_agenda(reg), start=len(reg.get("revisoes", [])) + 1
+        ):
+            nome = (
+                f"Revisão {n}: {titulo}"
+                .replace("\\", "\\\\")
+                .replace(",", "\\,")
+                .replace(";", "\\;")
+            )
+            linhas += [
+                "BEGIN:VEVENT",
+                f"UID:{uuid5(NAMESPACE_URL, chave + str(n))}@caderno",
+                f"DTSTAMP:{datetime.utcnow():%Y%m%dT%H%M%SZ}",
+                f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
+                f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}",
+                f"SUMMARY:{nome}",
+                "END:VEVENT",
+            ]
     return "\r\n".join(linhas + ["END:VCALENDAR"])
+
+
+def placar(regs):
+    """Soma acertos e erros de todas as revisões dos assuntos informados."""
+    pares = [
+        par
+        for reg in regs
+        for par in reg.get("questoes", {}).values()
+        if isinstance(par, (list, tuple)) and len(par) == 2
+    ]
+    acertos = sum(a for a, _ in pares)
+    erros = sum(e for _, e in pares)
+    total = acertos + erros
+    pct = f"{100 * acertos / total:.0f}%" if total else ""
+    return acertos, erros, pct
 
 
 def cartao_assunto(dados, chave, bloco, nome, aulas):
     reg = dados["cronograma"].get(chave, {})
     with st.container(border=True):
-        st.markdown(f"**{nome}** ({bloco})")
-        c1, c2, c3 = st.columns(3)
-        vi = c1.checkbox("Vi o conteúdo e fiz o resumo", value=bool(reg.get("vi_em")), key=f"vi_{chave}")
-        li = c2.checkbox("Li o resumo", value=bool(reg.get("li_em")), key=f"li_{chave}")
-        opcoes = list(INTERVALOS)
-        dif = c3.radio("Achei o assunto", opcoes, horizontal=True, key=f"dif_{chave}",
-                       index=opcoes.index(reg["dificuldade"]) if reg.get("dificuldade") in opcoes else None)
-        vi_em = None
-        if vi:
-            vi_em = st.date_input("Dia em que vi", value=date.fromisoformat(reg["vi_em"]) if reg.get("vi_em") else hoje(),
-                                  format="DD/MM/YYYY", key=f"dvi_{chave}")
-        novo = {**reg, "vi_em": vi_em.isoformat() if vi_em else None,
-                "li_em": (reg.get("li_em") or hoje().isoformat()) if li else None, "dificuldade": dif}
-        if novo != reg and (vi or li or dif or reg):
-            dados["cronograma"][chave] = novo
-            salvar_dados(dados); st.rerun()
+        st.markdown(f"### {nome} ({bloco})")
+
+        if reg.get("vi_em"):
+            dia = st.date_input(
+                "Dia em que vi o conteúdo",
+                value=date.fromisoformat(reg["vi_em"]),
+                format="DD/MM/YYYY",
+                key=f"dvi_{chave}_{reg['vi_em']}",
+            )
+            if dia.isoformat() != reg["vi_em"]:
+                reg["vi_em"] = dia.isoformat()
+                salvar_dados(dados)
+                st.rerun()
 
         datas = datas_revisao(reg)
-        if datas:
-            st.markdown("  |  ".join(f"**R{i}** {d:%d/%m/%y}{' ✓' if feita else ''}" for i, (d, feita) in enumerate(datas, 1)))
-        else:
-            st.caption("Marque que viu o conteúdo e escolha a dificuldade para criar as datas de revisão.")
         feitas = reg.get("revisoes", [])
-        c1, c2, c3 = st.columns(3)
-        if c1.button("Revisei hoje", key=f"rev_{chave}", type="primary",
-                     disabled=not datas or len(feitas) >= TOTAL_REVISOES or hoje().isoformat() in feitas):
-            reg["revisoes"] = feitas + [hoje().isoformat()]
-            salvar_dados(dados); st.rerun()
-        if c2.button("Desfazer última revisão", key=f"des_{chave}", disabled=not feitas):
-            reg["revisoes"] = feitas[:-1]
-            salvar_dados(dados); st.rerun()
-        link = link_google_agenda(nome, reg)
-        if link:
-            c3.link_button("Pôr no Google Agenda", link)
+
+        if not datas:
+            st.info(
+                "Na tabela acima, marque 'Vi e resumi' e escolha em "
+                "'Achei' para criar as datas de revisão."
+            )
+        else:
+            st.markdown(
+                "  |  ".join(
+                    f"**R{i}** {d:%d/%m/%y}{' ✓' if feita else ''}"
+                    for i, (d, feita) in enumerate(datas, 1)
+                )
+            )
+            c1, c2, c3 = st.columns(3)
+            if c1.button(
+                "Revisei hoje",
+                key=f"rev_{chave}",
+                type="primary",
+                disabled=(
+                    len(feitas) >= TOTAL_REVISOES
+                    or hoje().isoformat() in feitas
+                ),
+            ):
+                reg["revisoes"] = feitas + [hoje().isoformat()]
+                salvar_dados(dados)
+                st.rerun()
+
+            if c2.button(
+                "Desfazer última revisão",
+                key=f"des_{chave}",
+                disabled=not feitas,
+            ):
+                reg.get("questoes", {}).pop(str(len(feitas)), None)
+                reg["revisoes"] = feitas[:-1]
+                salvar_dados(dados)
+                st.rerun()
+
+            link = link_google_agenda(nome, reg)
+            if link:
+                c3.link_button("Pôr no Google Agenda", link)
+
+        if feitas:
+            st.markdown("**Questões de cada revisão**")
+            for n, d in enumerate(feitas, 1):
+                antes = reg.get("questoes", {}).get(str(n), [0, 0])
+                c1, c2, c3 = st.columns([2, 1, 1])
+                c1.write(f"R{n} em {date.fromisoformat(d):%d/%m/%y}")
+                a = c2.number_input(
+                    "Acertos", min_value=0, step=1, value=antes[0],
+                    key=f"ac_{chave}_{n}",
+                )
+                e = c3.number_input(
+                    "Erros", min_value=0, step=1, value=antes[1],
+                    key=f"er_{chave}_{n}",
+                )
+                if [a, e] != antes:
+                    reg.setdefault("questoes", {})[str(n)] = [a, e]
+                    salvar_dados(dados)
+                    st.rerun()
+
+            acertos, erros, pct = placar([reg])
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Acertei", acertos)
+            c2.metric("Errei", erros)
+            c3.metric("Aproveitamento", pct or "—")
+
         if st.toggle(f"Ver as {len(aulas)} aulas", key=f"aulas_{chave}"):
             st.markdown("\n".join(f"- {a}" for a in aulas))
 
 
+def tabela_area(dados, area):
+    """Tabela editável: 'Vi', 'Li' e 'Achei' são marcados diretamente nela."""
+    registros = dados["cronograma"]
+    chaves = []
+    linhas = []
+
+    for bloco, nome, _ in CRONOGRAMA[area]:
+        chave = f"{bloco}|{nome}"
+        reg = registros.get(chave, {})
+        datas = datas_revisao(reg)
+        sem = dias_sem_ver(reg)
+        acertos, erros, pct = placar([reg])
+
+        linha = {
+            "Assunto": f"{bloco} · {nome}",
+            "Vi e resumi": bool(reg.get("vi_em")),
+            "Li o resumo": bool(reg.get("li_em")),
+            "Achei": reg.get("dificuldade"),
+            "Acertei": acertos,
+            "Errei": erros,
+            "%": pct,
+        }
+        for n in range(TOTAL_REVISOES):
+            linha[f"R{n + 1}"] = (
+                f"{datas[n][0]:%d/%m/%y}{' ✓' if datas[n][1] else ''}"
+                if n < len(datas) else ""
+            )
+        linha["Sem ver há"] = "" if sem is None else f"{sem} dia(s)"
+        chaves.append(chave)
+        linhas.append(linha)
+
+    base = pd.DataFrame(linhas)
+    versao = st.session_state.get("versao_tabela", 0)
+    editada = st.data_editor(
+        base,
+        hide_index=True,
+        height="content",
+        key=f"tab_{area}_{versao}",
+        disabled=[
+            coluna for coluna in base.columns
+            if coluna not in ("Vi e resumi", "Li o resumo", "Achei")
+        ],
+        column_config={
+            "Achei": st.column_config.SelectboxColumn(
+                "Achei", options=list(INTERVALOS)
+            )
+        },
+    )
+
+    mudou = False
+    for chave, antes, depois in zip(
+        chaves, linhas, editada.to_dict("records")
+    ):
+        dif = depois["Achei"] if pd.notna(depois["Achei"]) else None
+        vi = bool(depois["Vi e resumi"])
+        li = bool(depois["Li o resumo"])
+
+        if (
+            vi, li, dif
+        ) == (
+            antes["Vi e resumi"], antes["Li o resumo"], antes["Achei"]
+        ):
+            continue
+
+        reg = registros.get(chave, {})
+        registros[chave] = {
+            **reg,
+            "dificuldade": dif,
+            "vi_em": (
+                (reg.get("vi_em") or hoje().isoformat()) if vi else None
+            ),
+            "li_em": (
+                (reg.get("li_em") or hoje().isoformat()) if li else None
+            ),
+        }
+        mudou = True
+
+    if mudou and salvar_dados(dados):
+        st.session_state["versao_tabela"] = versao + 1
+        st.rerun()
+
+
 def tela_cronograma(dados):
     registros = dados["cronograma"]
-    todos = {f"{bloco}|{nome}": (area, bloco, nome, aulas) for area, l in CRONOGRAMA.items() for bloco, nome, aulas in l}
-    vistos = sum(1 for k in todos if registros.get(k, {}).get("vi_em"))
-    st.progress(vistos / len(todos), text=f"{vistos} de {len(todos)} assuntos vistos")
+    todos = {
+        f"{bloco}|{nome}": (area, bloco, nome, aulas)
+        for area, lista in CRONOGRAMA.items()
+        for bloco, nome, aulas in lista
+    }
+
+    vistos = sum(
+        1 for chave in todos if registros.get(chave, {}).get("vi_em")
+    )
+    st.progress(
+        vistos / len(todos) if todos else 0,
+        text=f"{vistos} de {len(todos)} assuntos vistos",
+    )
+
+    acertos, erros, pct = placar(registros.values())
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Questões que acertei", acertos)
+    c2.metric("Questões que errei", erros)
+    c3.metric("Aproveitamento geral", pct or "—")
 
     vencidas = []
-    for k, reg in registros.items():
-        pend = [d for d, feita in datas_revisao(reg) if not feita]
-        if k in todos and pend and pend[0] <= hoje():
-            vencidas.append((pend[0], k))
-    with st.expander(f"Para revisar hoje ({len(vencidas)})", expanded=bool(vencidas)):
-        for d, k in sorted(vencidas):
-            area, bloco, nome, _ = todos[k]
-            st.button(f"{area}: {nome} (desde {d:%d/%m})", key=f"hoje_{k}",
-                      on_click=lambda a=area, c=k: st.session_state.update(area_crono=a, assunto_aberto=c))
-    com_datas = [(k, todos[k][2], r) for k, r in registros.items() if k in todos and datas_agenda(r)]
+    for chave, reg in registros.items():
+        pendentes = [
+            d for d, feita in datas_revisao(reg) if not feita
+        ]
+        if chave in todos and pendentes and pendentes[0] <= hoje():
+            vencidas.append((pendentes[0], chave))
+
+    with st.expander(
+        f"Para revisar hoje ({len(vencidas)})",
+        expanded=bool(vencidas),
+    ):
+        for d, chave in sorted(vencidas):
+            area, bloco, nome, _ = todos[chave]
+            st.button(
+                f"{area}: {nome} (desde {d:%d/%m})",
+                key=f"hoje_{chave}",
+                on_click=lambda a=area, c=chave: st.session_state.update(
+                    area_crono=a, assunto_aberto=c
+                ),
+            )
+
+    com_datas = [
+        (chave, todos[chave][2], reg)
+        for chave, reg in registros.items()
+        if chave in todos and datas_agenda(reg)
+    ]
     if com_datas:
-        st.download_button("Baixar todas as revisões para o Google Agenda (.ics)", arquivo_agenda(com_datas),
-                           file_name="revisoes.ics", mime="text/calendar")
+        st.download_button(
+            "Baixar todas as revisões para o Google Agenda (.ics)",
+            arquivo_agenda(com_datas),
+            file_name="revisoes.ics",
+            mime="text/calendar",
+        )
 
     area = st.pills("Área", list(CRONOGRAMA), key="area_crono")
     if not area:
         st.caption("Escolha uma área.")
         return
+
+    st.subheader(f"Tabela de {area}")
+    tabela_area(dados, area)
+
     cols = st.columns(3)
     for i, (bloco, nome, _) in enumerate(CRONOGRAMA[area]):
-        k = f"{bloco}|{nome}"
-        marca = "✓ " if registros.get(k, {}).get("vi_em") else ""
-        cols[i % 3].button(f"{marca}{bloco} · {nome}", key=f"as_{k}",
-                           on_click=lambda c=k: st.session_state.update(assunto_aberto=c))
+        chave = f"{bloco}|{nome}"
+        marca = "✓ " if registros.get(chave, {}).get("vi_em") else ""
+        cols[i % 3].button(
+            f"{marca}{bloco} · {nome}",
+            key=f"as_{chave}",
+            on_click=lambda c=chave: st.session_state.update(
+                assunto_aberto=c
+            ),
+        )
+
     aberto = st.session_state.get("assunto_aberto")
     if aberto in todos and todos[aberto][0] == area:
         cartao_assunto(dados, aberto, *todos[aberto][1:])
-
-    st.subheader(f"Tabela de {area}")
-    linhas = []
-    for bloco, nome, _ in CRONOGRAMA[area]:
-        reg = registros.get(f"{bloco}|{nome}", {})
-        datas = datas_revisao(reg)
-        sem = dias_sem_ver(reg)
-        linha = {"Assunto": f"{bloco} · {nome}", "Vi e resumi": bool(reg.get("vi_em")), "Li o resumo": bool(reg.get("li_em")),
-                 "Achei": reg.get("dificuldade") or ""}
-        for n in range(TOTAL_REVISOES):
-            linha[f"R{n+1}"] = f"{datas[n][0]:%d/%m/%y}{' ✓' if datas[n][1] else ''}" if n < len(datas) else ""
-        linha["Sem ver há"] = "" if sem is None else f"{sem} dia(s)"
-        linhas.append(linha)
-    st.dataframe(pd.DataFrame(linhas), hide_index=True, height="content")
-
 
 def tela_caderno(dados):
     parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma"], default="Questões erradas",
