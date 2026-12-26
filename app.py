@@ -16,6 +16,8 @@ from supabase import create_client
 st.set_page_config(page_title="Caderno Clínico", layout="wide")
 
 MODELOS_GEMINI = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+# Para texto, o modelo "lite" vem primeiro por ser o mais rápido
+MODELOS_RAPIDOS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
 BUCKET_FOTOS = "fotos-clinicas"
 
 CATEGORIAS_EXAMES_LAB = {
@@ -326,14 +328,22 @@ def url_foto(caminho):
     return item["url"] if item else None
 
 
-def chamar_gemini(prompt, extra=None, em_json=False):
+def config_gemini(modelo, em_json):
+    opcoes = {}
+    if em_json:
+        opcoes["response_mime_type"] = "application/json"
+    if modelo.startswith("gemini-3"):  # menos tempo "pensando" antes de responder
+        opcoes["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+    return types.GenerateContentConfig(**opcoes)
+
+
+def chamar_gemini(prompt, extra=None, em_json=False, modelos=None):
     conteudo = [prompt] + (extra or [])
-    config = types.GenerateContentConfig(response_mime_type="application/json") if em_json else None
     ultimo = None
-    for modelo in MODELOS_GEMINI:
-        for t in range(3):
+    for modelo in modelos or MODELOS_RAPIDOS:
+        for t in range(2):
             try:
-                r = client.models.generate_content(model=modelo, contents=conteudo, config=config)
+                r = client.models.generate_content(model=modelo, contents=conteudo, config=config_gemini(modelo, em_json))
                 if r and r.text:
                     return r.text.strip()
                 break
@@ -343,6 +353,25 @@ def chamar_gemini(prompt, extra=None, em_json=False):
                     time.sleep(1.5 * (t + 1))
                     continue
                 break
+    st.error(f"Gemini não respondeu: {ultimo}")
+    return None
+
+
+def escrever_gemini(prompt):
+    """Mostra o texto na tela à medida que chega. Devolve o texto completo ou None."""
+    ultimo = None
+    area = st.empty()
+    for modelo in MODELOS_RAPIDOS:
+        texto = ""
+        try:
+            for parte in client.models.generate_content_stream(model=modelo, contents=[prompt], config=config_gemini(modelo, False)):
+                texto += parte.text or ""
+                area.markdown(texto)
+            if texto.strip():
+                return texto.strip()
+        except Exception as e:
+            ultimo = e
+    area.empty()
     st.error(f"Gemini não respondeu: {ultimo}")
     return None
 
@@ -420,7 +449,7 @@ def extrair_exames_pdf(arquivo):
         "\nData no formato DD/MM/AAAA HH:MM. Se não houver data, deixe vazio. Gasometria: amostra = arterial ou venosa."
     )
     extra = [f"TEXTO:\n{txt[:35000]}"] if len(txt) >= 120 else [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
-    parsed = extrair_json(chamar_gemini(prompt, extra, em_json=True))
+    parsed = extrair_json(chamar_gemini(prompt, extra, em_json=True, modelos=MODELOS_GEMINI))
     return parsed.get("itens", []) if isinstance(parsed, dict) and isinstance(parsed.get("itens"), list) else []
 
 
@@ -506,39 +535,182 @@ def texto_exames_ia(p):
     )
 
 
+def carregar_fontes():
+    """Os PDFs ficam numa linha separada do banco e são lidos uma vez por sessão, para não pesar o app."""
+    if "fontes" not in st.session_state:
+        try:
+            resp = supabase.table("caderno_estado").select("dados").eq("id", "fontes").execute()
+        except Exception as e:
+            st.warning(f"Não foi possível carregar as fontes: {e}")
+            return None
+        salvo = resp.data[0].get("dados") if resp.data else None
+        st.session_state["fontes"] = (salvo or {}).get("lista", [])
+    return st.session_state["fontes"]
+
+
+def salvar_fontes(lista):
+    try:
+        supabase.table("caderno_estado").upsert({
+            "id": "fontes", "dados": {"lista": lista}, "atualizado_em": datetime.utcnow().isoformat()
+        }).execute()
+    except Exception as e:
+        st.error(f"Erro ao salvar a fonte: {e}")
+        return False
+    st.session_state["fontes"] = lista
+    return True
+
+
+def paginas_pdf(arquivo):
+    paginas = []
+    for i, pg in enumerate(PdfReader(arquivo).pages):
+        t = (pg.extract_text() or "").strip()
+        if t:
+            paginas.append([i + 1, t])
+    return paginas
+
+
+def trechos_relevantes(fontes, consulta, limite=9000):
+    """Escolhe os trechos dos PDFs que mais citam os termos da prescrição e do caso."""
+    termos = {t for t in re.findall(r"[a-zà-ú]{6,}", consulta.lower())}
+    achados = []
+    for f in fontes:
+        for pagina, texto in f["paginas"]:
+            for i in range(0, len(texto), 1200):
+                trecho = texto[i:i + 1500]
+                baixo = trecho.lower()
+                nota = sum(1 for t in termos if t in baixo)
+                if nota:
+                    achados.append((nota, f"[{f['nome']}, p. {pagina}] {trecho}"))
+    achados.sort(key=lambda x: x[0], reverse=True)
+    saida, total = [], 0
+    for _, trecho in achados:
+        if total + len(trecho) > limite:
+            break
+        saida.append(trecho)
+        total += len(trecho)
+    return "\n\n".join(saida)
+
+
+def painel_fontes():
+    fontes = carregar_fontes()
+    if fontes is None:
+        return
+    with st.expander(f"Fontes em PDF usadas nas análises ({len(fontes)})"):
+        n = st.session_state.get("n_upload_fontes", 0)
+        arqs = st.file_uploader("Adicionar PDFs (diretrizes, protocolos, bulas)", type=["pdf"],
+                                accept_multiple_files=True, key=f"up_fontes_{n}")
+        if arqs and st.button("Adicionar como fonte"):
+            novas, sem_texto = list(fontes), []
+            with st.spinner("Lendo PDFs..."):
+                for a in arqs:
+                    paginas, total = [], 0
+                    for num, texto in paginas_pdf(a):
+                        if total >= 300000:
+                            st.session_state["aviso_fontes"] = f"{a.name} é muito longo: só as páginas até {num - 1} foram guardadas."
+                            break
+                        paginas.append([num, texto])
+                        total += len(texto)
+                    if paginas:
+                        novas = [f for f in novas if f["nome"] != a.name] + [{"nome": a.name, "paginas": paginas}]
+                    else:
+                        sem_texto.append(a.name)
+            if salvar_fontes(novas):
+                if sem_texto:
+                    st.session_state["aviso_fontes"] = f"Sem texto legível (PDF escaneado): {', '.join(sem_texto)}"
+                st.session_state["n_upload_fontes"] = n + 1
+                st.rerun()
+        if "aviso_fontes" in st.session_state:
+            st.warning(st.session_state.pop("aviso_fontes"))
+        for i, f in enumerate(fontes):
+            c1, c2 = st.columns([4, 1])
+            c1.write(f["nome"])
+            if c2.button("Remover", key=f"rmf_{i}"):
+                if salvar_fontes([x for x in fontes if x is not f]):
+                    st.rerun()
+
+
+def extrair_prescricao_pdf(arquivo):
+    raw = arquivo.getvalue()
+    txt = "\n".join(t for _, t in paginas_pdf(arquivo))
+    chaves = "; ".join(f'"{k}" = {t}' for k, t in CATEGORIAS_PRESCRICAO_PADRAO)
+    prompt = (
+        "Transcreva os itens desta prescrição, sem resumir, corrigir nem inventar. Mantenha dose, via, frequência e observações. "
+        "Um item por texto da lista. Não inclua nome, registro nem outros dados de identificação do paciente. "
+        f"Responda em JSON com estas chaves, cada uma sendo uma lista de textos: {chaves}."
+    )
+    extra = [f"TEXTO:\n{txt[:35000]}"] if len(txt) >= 120 else [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
+    lido = extrair_json(chamar_gemini(prompt, extra, em_json=True, modelos=MODELOS_GEMINI))
+    if not isinstance(lido, dict):
+        return None
+    itens = {k: [str(x).strip() for x in lido.get(k) or [] if str(x).strip()] for k, _ in CATEGORIAS_PRESCRICAO_PADRAO}
+    return itens if any(itens.values()) else None
+
+
+def importar_prescricao(p, dados):
+    pid = p["id"]
+    chave = f"rx_{pid}"
+    with st.expander("Importar prescrição de um PDF", expanded=chave in st.session_state):
+        n = st.session_state.get(f"n_{chave}", 0)
+        arq = st.file_uploader("PDF da prescrição", type=["pdf"], key=f"up_{chave}_{n}", label_visibility="collapsed")
+        if arq and st.button("Ler PDF", key=f"ler_{chave}"):
+            with st.spinner("Lendo a prescrição..."):
+                lido = extrair_prescricao_pdf(arq)
+            if lido:
+                st.session_state[chave] = lido
+                for k, _ in CATEGORIAS_PRESCRICAO_PADRAO:
+                    st.session_state[f"{chave}_{k}"] = "\n".join(lido[k])
+            else:
+                st.warning("Não consegui reconhecer itens neste PDF.")
+        if chave not in st.session_state:
+            return
+        st.caption("Confira cada item com o original antes de salvar.")
+        textos = {k: st.text_area(tit, key=f"{chave}_{k}") for k, tit in CATEGORIAS_PRESCRICAO_PADRAO}
+        modo = "Substituir a atual"
+        if texto_prescricao(p):
+            modo = st.radio("Como salvar", ["Substituir a atual", "Acrescentar à atual"], horizontal=True, key=f"modo_{chave}")
+        c1, c2 = st.columns(2)
+        salvar = c1.button("Salvar prescrição importada", type="primary", key=f"ok_{chave}")
+        descartar = c2.button("Descartar", key=f"no_{chave}")
+        if salvar:
+            for k, txt in textos.items():
+                novos = [x.strip() for x in txt.splitlines() if x.strip()]
+                p[k] = p.get(k, []) + novos if modo.startswith("Acrescentar") else novos
+            # A análise antiga não vale para a prescrição nova
+            for c, _, _ in MODELOS_ANALISE.values():
+                p[c] = ""
+        if (salvar and salvar_dados(dados)) or descartar:
+            st.session_state.pop(chave)
+            st.session_state[f"n_{chave}"] = n + 1
+            st.rerun()
+
+
 REGRAS_IA = (
     "Escreva em português do Brasil, em markdown, sem emojis e sem frases de introdução. "
     "Use apenas os dados fornecidos; o que não foi informado deve ser dito como não informado. "
-    "Não invente referências nem números de citação. Explicite incertezas."
+    "Não invente referências. Só cite uma fonte, no formato (nome do PDF, p. X), quando a afirmação estiver "
+    "nos trechos fornecidos. Explicite incertezas."
 )
 
 MODELOS_ANALISE = {
     "integrada": ("analise_prescricao_integrada", "Interpretação", """
-Interprete a prescrição como um preceptor explicando à beira do leito, com profundidade. Formato:
-1. Parágrafo de abertura: "A prescrição conta uma história em N blocos:" e o problema clínico que cada bloco resolve.
-   Em seguida, o diagnóstico (se não foi informado, liste as hipóteses a confirmar).
-2. Um título "### Bloco N." por problema fisiopatológico, em forma de pergunta ou frase explicativa
-   (exemplo de estilo: "O intestino não funciona: por que sonda aberta e dieta zero?").
-   Sob o título, explique em 2 ou 3 frases o mecanismo do problema.
-   Depois, um tópico por item da prescrição: **item**: por que está ali, o que acontece sem ele, como se relaciona
-   com os outros itens e com os exames. Inclua "Ponto de ensino", "Alerta didático" (ex.: soma do volume diário)
-   e "Lacuna" (dose, volume, velocidade ou faixa não definidos) quando houver.
-3. Aponte contradições, duplicidades, doses acima do usual, interações e o que monitorizar, dentro do bloco correspondente.
-4. Feche com "### Raciocínio de fundo" em um parágrafo que una os blocos.
-Agrupe todos os itens, sem omitir nenhum."""),
+Interprete a prescrição de forma didática, para a estudante ler e explicar a si mesma.
+Frases curtas, palavras simples, explicando cada termo difícil. Entre 400 e 600 palavras.
+Formato:
+### A história em uma frase
+### Conferir antes (no máximo 4 tópicos: só contradições, doses e riscos importantes)
+### 1. Título do problema em forma de pergunta
+**O problema:** uma ou duas frases sobre o mecanismo.
+- **Item**: por que está aqui (uma linha; acrescente o cuidado principal só se for relevante).
+Use no máximo 5 blocos numerados e junte itens parecidos, sem omitir nenhum.
+### Para explicar em 1 minuto (um parágrafo curto ligando os blocos)"""),
     "farmaco": ("analise_prescricao_farmaco", "Farmacologia", """
-Explique a farmacologia de forma simples e direta. Agrupe por objetivo com títulos "### Bloco N. ...".
-Para cada fármaco ou solução:
-- **Nome**
-  - O que é:
-  - Onde e como age:
-  - Para que serve aqui:
-  - Cuidado (efeitos adversos, interações relevantes, contraindicações):
-  - Ponto de checagem (somente se houver algo a conferir nesta prescrição):
-Não omita nenhum item."""),
+Farmacologia didática e direta. Agrupe por objetivo com títulos "###". Para cada fármaco, no máximo três linhas:
+- **Nome** (classe): como age, em palavras simples. Para que serve aqui. **Cuidado:** o principal.
+Não omita fármacos; ignore cuidados não medicamentosos."""),
     "critica": ("revisao_critica_prescricao", "Revisão crítica", """
-Faça a revisão crítica com três títulos: "### Problema identificado", "### Possível problema" e "### Ponto de atenção".
-Em cada achado: o item, o motivo e o que conferir. Seja conciso."""),
+Revisão crítica curta, com no máximo 8 achados, do mais grave ao menos grave, em três títulos:
+"### Problema identificado", "### Possível problema" e "### Ponto de atenção".
+Cada achado em até duas linhas: o item, o motivo e o que conferir."""),
 }
 
 
@@ -546,9 +718,12 @@ def gerar_analise(p, dados, tipo):
     chave, _, instrucao = MODELOS_ANALISE[tipo]
     fontes = ""
     if dados.get("usar_fontes_sistema"):
-        fontes = FONTES_DO_SISTEMA + "\n" + dados.get("referencias_texto", "")[:7000]
-    res = chamar_gemini(
-        f"{instrucao}\n\n{REGRAS_IA}\n\nAdmissão: {p.get('admissao','')}\nEvoluções: {p.get('evolucao_livre','')}\n"
+        fontes = FONTES_DO_SISTEMA + "\n" + dados.get("referencias_texto", "")[:4000]
+    consulta = texto_prescricao(p) + " " + p.get("admissao", "")[:2000]
+    fontes += "\n\nTRECHOS DOS PDFs:\n" + (trechos_relevantes(carregar_fontes() or [], consulta) or "nenhum")
+    res = escrever_gemini(
+        f"{instrucao}\n\n{REGRAS_IA}\n\nAdmissão: {p.get('admissao','')[:6000]}\n"
+        f"Evoluções: {p.get('evolucao_livre','')[-8000:]}\n"
         f"Prescrição:\n{texto_prescricao(p)}\nExames:\n{texto_exames_ia(p)}\nFontes:\n{fontes}"
     )
     if res:
@@ -812,6 +987,7 @@ def tela_exames(p, dados):
 
 def tela_prescricao(p, dados):
     pid = p["id"]
+    importar_prescricao(p, dados)
     vazia = not texto_prescricao(p)
     editar = st.toggle("Editar prescrição", value=vazia, key=f"editar_{pid}")
     if editar:
@@ -837,14 +1013,17 @@ def tela_prescricao(p, dados):
 
     st.divider()
     st.subheader("Análise")
+    painel_fontes()
     mostrar = st.toggle("Mostrar análise", value=True, key=f"ver_an_{pid}")
     abas = st.tabs([v[1] for v in MODELOS_ANALISE.values()])
     for aba, (tipo, (chave, titulo, _)) in zip(abas, MODELOS_ANALISE.items()):
         with aba:
             if st.button(f"Gerar {titulo.lower()}", key=f"g_{tipo}_{pid}", disabled=vazia):
-                with st.spinner("Analisando..."):
-                    if gerar_analise(p, dados, tipo):
-                        salvar_dados(dados); st.rerun()
+                with st.container(border=True, height=520):
+                    with st.spinner("Analisando..."):
+                        pronto = gerar_analise(p, dados, tipo)
+                if pronto:
+                    salvar_dados(dados); st.rerun()
             if mostrar and p.get(chave):
                 with st.container(border=True, height=520):
                     st.markdown(p[chave])
@@ -976,18 +1155,13 @@ elif secao == "Provas":
 
 elif secao == "Referências & PDFs":
     st.header("Referências & PDFs")
+    painel_fontes()
     usar = st.checkbox("Incluir diretrizes/RENAME nas análises", value=bool(dados.get("usar_fontes_sistema", True)))
     if usar != dados["usar_fontes_sistema"]:
         dados["usar_fontes_sistema"] = usar
         salvar_dados(dados)
-    pdf_r = st.file_uploader("PDF", type=["pdf"])
-    if pdf_r and st.button("Extrair"):
-        txt = "\n\n".join((pg.extract_text() or "").strip() for pg in PdfReader(pdf_r).pages[:120])[:80000]
-        dados["referencias_texto"] = (dados.get("referencias_texto", "") + f"\n\n[{pdf_r.name}]\n{txt}").strip()
-        if salvar_dados(dados):
-            st.success("Adicionado.")
     with st.form("refs"):
-        refs = st.text_area("Referências", value=dados.get("referencias_texto", ""), height=300)
+        refs = st.text_area("Anotações e referências em texto", value=dados.get("referencias_texto", ""), height=300)
         if st.form_submit_button("Salvar referências"):
             dados["referencias_texto"] = refs
             if salvar_dados(dados):
