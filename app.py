@@ -1,87 +1,139 @@
-import streamlit as st
-import json
 import html
+import json
 import re
 import time
-from datetime import datetime, date
+from datetime import datetime
+
 import pandas as pd
-from pypdf import PdfReader
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+import streamlit as st
 from google import genai
+from google.genai import types
+from pypdf import PdfReader
 from supabase import create_client
 
 st.set_page_config(page_title="Caderno Clínico", layout="wide")
 
-MODELOS_GEMINI = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+MODELOS_GEMINI = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+
+# --- ESTRUTURA LABORATORIAL CLÍNICA E VALORES DE REFERÊNCIA ORIENTATIVOS ---
+CATEGORIAS_EXAMES_LAB = {
+    "Hemograma": [
+        ("Hemácias", "10⁶/µL", 4.1, 5.5),
+        ("Hemoglobina", "g/dL", 12.0, 16.5),
+        ("Hematócrito", "%", 36.0, 50.0),
+        ("VCM", "fL", 80.0, 100.0),
+        ("HCM", "pg", 27.0, 33.0),
+        ("CHCM", "g/dL", 31.5, 36.0),
+        ("RDW", "%", 11.5, 14.5),
+        ("Leucócitos totais", "/mm³", 4000.0, 11000.0),
+        ("Neutrófilos", "%", 40.0, 70.0),
+        ("Bastões", "%", 0.0, 5.0),
+        ("Segmentados", "%", 40.0, 70.0),
+        ("Linfócitos", "%", 20.0, 45.0),
+        ("Monócitos", "%", 2.0, 10.0),
+        ("Eosinófilos", "%", 1.0, 6.0),
+        ("Basófilos", "%", 0.0, 2.0),
+        ("Plaquetas", "/mm³", 150000.0, 450000.0),
+        ("VPM", "fL", 7.4, 11.4),
+        ("TP", "s", 10.0, 14.0),
+        ("INR", "ratio", 0.8, 1.2),
+        ("TTPa", "s", 25.0, 38.0),
+        ("Fibrinogênio", "mg/dL", 200.0, 400.0),
+    ],
+    "Função renal e eletrólitos": [
+        ("Ureia", "mg/dL", 15.0, 45.0),
+        ("Creatinina", "mg/dL", 0.6, 1.2),
+        ("TFGe", "mL/min/1,73m²", 60.0, 120.0),
+        ("Sódio", "mEq/L", 135.0, 145.0),
+        ("Potássio", "mEq/L", 3.5, 5.1),
+        ("Cálcio total", "mg/dL", 8.5, 10.5),
+        ("Cálcio ionizado", "mmol/L", 1.12, 1.32),
+        ("Magnésio", "mg/dL", 1.7, 2.4),
+        ("Fósforo", "mg/dL", 2.5, 4.5),
+        ("Cloro", "mEq/L", 98.0, 107.0),
+    ],
+    "Função hepática": [
+        ("AST/TGO", "U/L", 5.0, 40.0),
+        ("ALT/TGP", "U/L", 7.0, 56.0),
+        ("Fosfatase alcalina", "U/L", 40.0, 130.0),
+        ("Gama-GT", "U/L", 8.0, 61.0),
+        ("Bilirrubina total", "mg/dL", 0.2, 1.2),
+        ("Bilirrubina direta", "mg/dL", 0.0, 0.4),
+        ("Bilirrubina indireta", "mg/dL", 0.1, 0.8),
+        ("Albumina", "g/dL", 3.5, 5.0),
+        ("Proteínas totais", "g/dL", 6.0, 8.3),
+    ],
+    "Função tireoidiana": [
+        ("TSH", "µUI/mL", 0.4, 4.5),
+        ("T4 livre", "ng/dL", 0.8, 1.8),
+        ("T3", "ng/dL", 80.0, 200.0),
+        ("Anti-TPO", "UI/mL", 0.0, 35.0),
+        ("Anti-tireoglobulina", "UI/mL", 0.0, 40.0),
+    ],
+    "Gasometria": [
+        ("pH", "", 7.35, 7.45),
+        ("pCO₂", "mmHg", 35.0, 45.0),
+        ("pO₂", "mmHg", 80.0, 100.0),
+        ("HCO₃⁻", "mEq/L", 22.0, 26.0),
+        ("Base excess (BE)", "mEq/L", -3.0, 3.0),
+        ("Saturação de O₂", "%", 95.0, 100.0),
+        ("Lactato", "mmol/L", 0.5, 2.0),
+    ],
+    "Provas inflamatórias e infecciosas": [
+        ("PCR", "mg/L", 0.0, 5.0),
+        ("VHS", "mm/h", 0.0, 20.0),
+        ("Procalcitonina", "ng/mL", 0.0, 0.5),
+        ("Ferritina", "ng/mL", 30.0, 400.0),
+    ],
+    "Metabolismo glicídico": [
+        ("Glicemia", "mg/dL", 70.0, 99.0),
+        ("HbA1c", "%", 4.0, 5.6),
+        ("Insulina", "µUI/mL", 2.6, 24.9),
+        ("Cetonas séricas", "mmol/L", 0.0, 0.6),
+    ],
+    "Perfil lipídico": [
+        ("Colesterol total", "mg/dL", 0.0, 190.0),
+        ("HDL", "mg/dL", 40.0, 100.0),
+        ("LDL", "mg/dL", 0.0, 130.0),
+        ("VLDL", "mg/dL", 0.0, 40.0),
+        ("Triglicerídeos", "mg/dL", 0.0, 150.0),
+    ],
+    "Marcadores cardíacos": [
+        ("Troponina", "ng/L", 0.0, 14.0),
+        ("CK-MB", "U/L", 0.0, 25.0),
+        ("CPK", "U/L", 30.0, 200.0),
+        ("BNP", "pg/mL", 0.0, 100.0),
+        ("NT-proBNP", "pg/mL", 0.0, 125.0),
+    ],
+    "Outros exames": [],
+}
 
 CATEGORIAS_PRESCRICAO_PADRAO = [
-    (
-        "presc_itens_cuidados_gerais",
-        "1. Cuidados gerais e repouso",
-        "Ex.: Repouso no leito com cabeceira elevada a 30°; AVP salinizado; SSVV 6/6h; curativos/sondas/fisioterapia"
-    ),
-    (
-        "presc_itens_dieta",
-        "2. Dieta",
-        "Ex.: Dieta branda, VO / enteral por SNE ou SNG / dieta zero"
-    ),
-    (
-        "presc_itens_hidratacao",
-        "3. Hidratação / expansão (se indicado)",
-        "Ex.: SF 0,9% ou Ringer lactato, 500 mL, EV, correr em 2h (ou 250 mL/h)"
-    ),
-    (
-        "presc_itens_continuos",
-        "4. Medicações de uso contínuo / conciliação",
-        "Ex.: Losartana 50 mg, VO, a cada 12h (ajustar conforme quadro clínico e função renal/hepática)"
-    ),
-    (
-        "presc_itens_ev",
-        "5. Medicações endovenosas (EV)",
-        "Ex.: Piperacilina + tazobactam 4,5 g, diluído em 100 mL SF 0,9%, EV em 30 min, a cada 6h"
-    ),
-    (
-        "presc_itens_vo_outras",
-        "6. Medicações via oral (VO) e outras vias",
-        "Ex.: Omeprazol 40 mg, VO, 1x/dia em jejum; Enoxaparina 40 mg, SC, 1x/dia"
-    ),
-    (
-        "presc_itens_sintomaticos",
-        "7. Sintomáticos / se necessário (SN)",
-        "Ex.: Dipirona 1 g, EV, até de 6/6h se dor ou febre (respeitar dose máxima diária e alergias)"
-    ),
-    (
-        "presc_itens_enfermagem",
-        "8. Cuidados da enfermagem",
-        "Ex.: Controle rigoroso de balanço hídrico e débito urinário (meta >= 0,5 mL/kg/h); mudança de decúbito 2/2h; inspeção de acessos/sondas/curativos"
-    ),
+    ("presc_itens_cuidados_gerais", "1. Cuidados gerais e repouso"),
+    ("presc_itens_dieta", "2. Dieta"),
+    ("presc_itens_hidratacao", "3. Hidratação / soluções venosas"),
+    ("presc_itens_continuos", "4. Uso contínuo / conciliação"),
+    ("presc_itens_ev", "5. Medicações endovenosas (EV)"),
+    ("presc_itens_vo_outras", "6. Medicações VO e outras vias"),
+    ("presc_itens_sintomaticos", "7. Sintomáticos / SN"),
+    ("presc_itens_enfermagem", "8. Cuidados e orientações de enfermagem"),
 ]
 
-TITULOS_PRESCRICAO_POR_CHAVE = {
-    chave: titulo for chave, titulo, _ in CATEGORIAS_PRESCRICAO_PADRAO
-}
-PLACEHOLDERS_PRESCRICAO_POR_CHAVE = {
-    chave: ph for chave, _, ph in CATEGORIAS_PRESCRICAO_PADRAO
-}
+TITULOS_PRESCRICAO = dict(CATEGORIAS_PRESCRICAO_PADRAO)
 
-EXAMES_CURVA_OPCOES = [
-    "Hb", "Ht", "Leucócitos", "Plaquetas", "PCR", "Creatinina", "Ureia",
-    "Na", "K", "BT", "BD", "BI", "TGO", "TGP", "GGT", "FA", "RNI",
-    "Lactato", "pH", "HCO3", "pO2", "pCO2", "Outro"
-]
-
-# --- FONTES DO SISTEMA (BASE RENAME / SUS E BOAS PRÁTICAS) ---
 FONTES_DO_SISTEMA = """
-[FONTE DO SISTEMA — RENAME / SUS — DIRETRIZES DE APOIO POSOLÓGICO E DISPONIBILIDADE]
-- Finalidade: Apoiar conferência de disponibilidade no SUS (Relação Nacional de Medicamentos Essenciais - RENAME), vias de administração, apresentações usuais e alertas posológicos básicos.
-- Regra crítica de uso: A RENAME define a relação de medicamentos essenciais do SUS e orientações gerais, mas doses, ajustes para função renal/hepática, diluições institucionais, alergias e protocolos locais devem SEMPRE ser conferidos no PDF da RENAME anexado, em PCDTs vigentes e na prescrição/protocolo do serviço.
+[FONTE DO SISTEMA — RENAME / SUS E BOAS PRÁTICAS]
+- Conferir sempre apresentação, diluição, ajuste renal/hepático, alergias e PCDTs vigentes.
+- Priorizar diretrizes de sociedades médicas, bulas oficiais e protocolos institucionais.
+- Não afirmar doses, interações ou compatibilidades em Y sem considerar apresentação, via e contexto clínico.
 """.strip()
 
-# --- ESTILO EDITORIAL OFF-WHITE + TIEMPOS FONT (SEM QUEBRAR ÍCONES) ---
 st.markdown(
     """
     <style>
     @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap');
-
     :root {
         --bg-offwhite: #F6F4EF;
         --surface-offwhite: #FBF9F5;
@@ -89,1445 +141,633 @@ st.markdown(
         --border-subtle: #D8D2C5;
         --text-ink: #1F1E1C;
         --text-muted: #57534C;
-        --accent-editorial: #3B3731;
-        --font-tiempos: "Tiempos Text", "Tiempos", "Newsreader", Georgia, "Times New Roman", serif;
+        --accent: #3B3731;
+        --font-editorial: "Newsreader", Georgia, serif;
     }
-
-    .stApp {
-        background-color: var(--bg-offwhite) !important;
-        font-size: 1.08rem !important;
-    }
-
-    .stApp .stMarkdown,
-    .stApp .stText,
-    .stApp p,
-    .stApp li,
-    .stApp label,
-    .stApp input,
-    .stApp textarea,
-    .stApp button,
-    .stApp .stAlert,
-    .stApp [data-baseweb="tab"] {
-        font-family: var(--font-tiempos) !important;
+    .stApp { background-color: var(--bg-offwhite) !important; }
+    .stApp .stMarkdown, .stApp p, .stApp li, .stApp label, .stApp button {
+        font-family: var(--font-editorial) !important;
         color: var(--text-ink);
     }
-
-    .stApp .stMarkdown,
-    .stApp .stText,
-    .stApp p,
-    .stApp li,
-    .stApp label,
-    .stApp input,
-    .stApp textarea,
-    .stApp button,
-    .stApp [data-baseweb="tab"] {
-        font-size: 1.06rem !important;
-    }
-
-    .stApp h1 { font-size: 2.15rem !important; }
-    .stApp h2 { font-size: 1.7rem !important; }
-    .stApp h3 { font-size: 1.35rem !important; }
-
-    [data-testid="stIconMaterial"],
-    .material-symbols-outlined,
-    .material-icons,
-    .stExpander summary svg {
-        font-family: "Material Symbols Rounded", "Material Symbols Outlined", sans-serif !important;
-        font-size: 1.25rem !important;
-    }
-
-    [data-testid="stSidebar"] {
-        background-color: var(--sidebar-offwhite) !important;
-        border-right: 1px solid #C9C2B4 !important;
-    }
-
-    [data-testid="stVerticalBlockBorderWrapper"] {
-        background-color: var(--surface-offwhite) !important;
-        border: 1px solid var(--border-subtle) !important;
-        border-radius: 8px !important;
-    }
-
-    [data-testid="stExpander"] {
-        background-color: var(--surface-offwhite) !important;
-        border: 1px solid var(--border-subtle) !important;
-        border-radius: 8px !important;
-    }
-
-    [data-testid="stExpander"] summary {
-        padding: 0.6rem 0.9rem !important;
-        gap: 0.5rem !important;
-        align-items: center !important;
-    }
-
-    .stTextInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] > div {
-        background-color: #FCFBF8 !important;
-        border-color: var(--border-subtle) !important;
-        color: var(--text-ink) !important;
-        font-size: 1.05rem !important;
-    }
-
-    .stButton > button,
-    .stButton > button[kind="primary"],
-    .stButton > button[kind="secondary"] {
-        background-color: var(--surface-offwhite) !important;
-        color: var(--text-ink) !important;
-        border: 1px solid #BDB5A6 !important;
-        border-radius: 6px !important;
-        font-weight: 500 !important;
-    }
-
-    .stButton > button:hover,
-    .stButton > button[kind="primary"]:hover {
-        border-color: var(--accent-editorial) !important;
-        background-color: #EAE4D7 !important;
-        color: var(--text-ink) !important;
-    }
-
-    [data-testid="stSidebar"] .st-key-btn_card_pacientes button,
-    [data-testid="stSidebar"] .st-key-btn_card_erros button {
-        min-height: 5.4rem !important;
-        padding: 0.9rem 1rem !important;
-        border-radius: 12px !important;
-        font-size: 1.12rem !important;
-        font-weight: 600 !important;
-        line-height: 1.25 !important;
-        white-space: normal !important;
-        text-align: left !important;
-        justify-content: flex-start !important;
-        background-color: #FBF9F5 !important;
-        border: 1px solid #C8C0B0 !important;
-        box-shadow: 0 1px 2px rgba(31, 30, 28, 0.04) !important;
-        margin-bottom: 0.35rem !important;
-    }
-
-    [data-testid="stSidebar"] .st-key-btn_card_pacientes button:hover,
-    [data-testid="stSidebar"] .st-key-btn_card_erros button:hover {
-        background-color: #EFEAE0 !important;
-        border-color: #3B3731 !important;
-    }
-
-    [data-testid="stSidebar"] .st-key-secao_registro div[role="radiogroup"] label {
-        padding: 0.5rem 0.75rem !important;
-        border: 1px solid #D8D2C5 !important;
-        border-radius: 10px !important;
-        background: #FBF9F5 !important;
-        margin-bottom: 0.45rem !important;
-    }
-
-    [data-testid="stSidebar"] .st-key-secao_registro div[role="radiogroup"] label p {
-        font-size: 1.05rem !important;
-    }
-
-    .modelo-prescricao-box {
-        background-color: #FCFBF8;
-        border: 1px solid var(--border-subtle);
-        border-left: 3px solid var(--accent-editorial);
-        border-radius: 6px;
-        padding: 1rem 1.25rem;
-        margin-top: 0.5rem;
-    }
-
-    .flashcard-mini {
-        background-color: #FCFBF8;
-        border: 1px solid #C8C0B0;
-        border-left: 4px solid var(--accent-editorial);
+    [data-testid="stSidebar"] { background-color: var(--sidebar-offwhite) !important; }
+    .lab-card-badge {
+        background: #FBF9F5;
+        border: 1px solid #D8D2C5;
         border-radius: 8px;
-        padding: 0.78rem 1rem;
-        margin: 0.45rem 0 0.65rem 0;
-        font-size: 0.9rem !important;
-        line-height: 1.46 !important;
+        padding: 0.55rem 0.75rem;
+        margin-bottom: 0.45rem;
     }
-
-    .flashcard-mini p {
-        margin: 0 0 0.45rem 0 !important;
-        font-size: 0.9rem !important;
+    .presc-box {
+        background: #FBF9F5;
+        border: 1px solid #D8D2C5;
+        border-left: 4px solid #3B3731;
+        border-radius: 8px;
+        padding: 1rem 1.2rem;
     }
-
-    .flashcard-mini p + ul {
-        border-top: 1px dashed #DCD5C7;
-        padding-top: 0.42rem !important;
-        margin-top: 0.35rem !important;
-    }
-
-    .flashcard-mini ul {
-        margin: 0.15rem 0 0 1.1rem !important;
-        padding: 0 !important;
-    }
-
-    .flashcard-mini ul ul {
-        margin: 0.12rem 0 0.2rem 1.15rem !important;
-        list-style-type: circle !important;
-    }
-
-    .flashcard-mini li {
-        margin-bottom: 0.22rem !important;
-        font-size: 0.88rem !important;
-        line-height: 1.38 !important;
+    .flag-warn {
+        background: #FFF6E5;
+        border-left: 3px solid #B26A00;
+        padding: 0.45rem 0.7rem;
+        border-radius: 4px;
+        margin-bottom: 0.35rem;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# --- AUTENTICAÇÃO ---
+# --- AUTENTICAÇÃO E CONEXÕES ---
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
 
 if not st.session_state.autenticado:
-    st.title("Caderno Clínico — Acesso Restrito")
-    senha = st.text_input("Digite sua senha pessoal:", type="password")
-    if st.button("Entrar"):
-        if senha == st.secrets.get("SENHA_ACESSO", "30150553"):
-            st.session_state.autenticado = True
-            st.rerun()
-        else:
-            st.error("Senha incorreta.")
+    st.title("Caderno Clínico")
+    senha = st.text_input("Senha", type="password")
+    if st.button("Entrar") and senha == st.secrets.get("SENHA_ACESSO", "30150553"):
+        st.session_state.autenticado = True
+        st.rerun()
     st.stop()
 
-# --- CONEXÕES: GEMINI E SUPABASE ---
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
 supabase = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
-BUCKET_FOTOS = "fotos-clinicas"
 
-ESTRUTURA_PADRAO = {
-    "1º Ano": {
-        "Clínica Médica": ["Enfermaria 2A", "Enfermaria 2D", "Geriatria", "Dermatologia", "Subespecialidades"],
-        "Pediatria": ["Enfermaria Geral", "Pronto Atendimento", "Ambulatório", "Neonatologia"],
-        "Cirurgia": ["Abdominal", "Metabólica", "Plástica", "Cardio-torácica", "Enfermaria"],
-        "Obstetrícia": ["Centro Obstétrico", "Alojamento Conjunto / Enfermaria", "Pré-natal de Alto Risco"],
-        "Urgência e Emergência": ["Sala Vermelha", "Observação", "SAMU"],
-        "MFC": ["UBS / ESF", "Visita Domiciliar"]
-    },
-    "2º Ano": {
-        "Clínica Médica": ["Enfermaria", "Subespecialidades", "Ambulatório"],
-        "Ginecologia": ["Ginecologia Geral", "Mastologia", "Uroginecologia / Endoscopia"],
-        "Pediatria": ["Neonatologia", "Enfermaria", "Urgência Pediátrica"],
-        "Cirurgia": ["Cirurgia Geral", "Cirurgia do Trauma", "Especialidades Cirúrgicas"],
-        "UTI": ["UTI Geral", "UTI Coronariana"],
-        "Psiquiatria": ["Enfermaria", "CAPS / Ambulatório", "Emergência Psiquiátrica"]
-    }
-}
-
-def mesclar_estrutura(salva):
-    estrutura = {
-        ano_k: {rod_k: list(subs_v) for rod_k, subs_v in rods_d.items()}
-        for ano_k, rods_d in ESTRUTURA_PADRAO.items()
-    }
-    if isinstance(salva, dict):
-        excluidos = salva.get("_excluidos", {})
-        for ano_k, rods_d in salva.items():
-            if ano_k == "_excluidos":
-                continue
-            estrutura.setdefault(ano_k, {})
-            if isinstance(rods_d, dict):
-                for rod_k, subs_v in rods_d.items():
-                    if isinstance(subs_v, list):
-                        lista_limpa = [s for s in subs_v if s]
-                        if not lista_limpa and rod_k in ESTRUTURA_PADRAO.get(ano_k, {}):
-                            lista_limpa = list(ESTRUTURA_PADRAO[ano_k][rod_k])
-                        estrutura[ano_k][rod_k] = lista_limpa
-                    else:
-                        estrutura[ano_k].setdefault(rod_k, [])
-        if isinstance(excluidos, dict):
-            for ano_k, rods_d in excluidos.items():
-                if isinstance(rods_d, dict):
-                    for rod_k, lista_ex in rods_d.items():
-                        if ano_k in estrutura and rod_k in estrutura[ano_k] and isinstance(lista_ex, list):
-                            estrutura[ano_k][rod_k] = [
-                                s for s in estrutura[ano_k][rod_k] if s not in lista_ex
-                            ]
-    return estrutura
 
 def estrutura_vazia():
     return {
         "pacientes": [],
         "referencias_texto": "",
         "usar_fontes_sistema": True,
-        "caderno_erros": [],
-        "registro_provas": [],
-        "estrutura_subrodizios": mesclar_estrutura(None)
+        "estrutura_subrodizios": {
+            "1º Ano": {"Clínica Médica": ["Enfermaria 2A", "Enfermaria 2D", "Geriatria"]},
+            "2º Ano": {"UTI": ["UTI Geral", "UTI Coronariana"], "Clínica Médica": ["Enfermaria"]},
+        },
     }
 
-def formatar_rotulo(chave):
-    mapa = {
-        "nome": "Nome", "saps3": "SAPS 3", "lista_problemas": "Problemas / Diagnósticos",
-        "data_admissao_uti": "Data de admissão", "previsao_alta_uti": "Previsão de alta",
-        "motivo_permanencia": "Motivo de permanência", "dva": "DVA", "dieta": "Dieta",
-        "dialise": "Diálise", "sedacao": "Sedação", "data_cateter": "Data do cateter",
-        "sitio_cateter": "Sítio do cateter", "sonda_vesical": "Sonda vesical",
-        "profilaxia_tev": "Profilaxia TEV", "cateter_central": "Cateter central",
-        "profilaxia_lamg": "Profilaxia LAMG", "nivel_mobilidade": "Mobilidade",
-        "limite_terapeutico": "Limite terapêutico", "meta_dieta_alcancada": "Meta de dieta alcançada",
-        "suporte_respiratorio": "Suporte respiratório",
-    }
-    return mapa.get(chave) or chave.replace("_", " ").capitalize()
 
-def formatar_valor_simples(valor):
-    if valor is None:
-        return ""
-    if isinstance(valor, bool):
-        return "Sim" if valor else "Não"
-    if isinstance(valor, list):
-        return ", ".join(formatar_valor_simples(v) for v in valor if formatar_valor_simples(v))
-    if isinstance(valor, dict):
-        return " | ".join(
-            f"{formatar_rotulo(k)}: {formatar_valor_simples(v)}"
-            for k, v in valor.items() if formatar_valor_simples(v)
-        )
-    return str(valor).strip()
+def normalizar_paciente(p):
+    p.setdefault("exames_registros", [])  # lista de dicts: id, categoria, amostra, parametro, valor, unidade, ref_min, ref_max, coletado_em, revisado, alerta
+    p.setdefault("exames_custom_cat", {})  # {categoria: [(param, unidade, ref_min, ref_max)]}
+    p.setdefault("admissao", "")
+    p.setdefault("evolucao_livre", "")
+    p.setdefault("procedimentos", "")
+    p.setdefault("sintese_caso", "")
+    p.setdefault("interpretacao_caso", "")
+    p.setdefault("resumo_soap", "")
+    p.setdefault("prescricao_recolhida", False)
+    p.setdefault("analise_prescricao_integrada", "")
+    p.setdefault("analise_prescricao_farmaco", "")
+    p.setdefault("revisao_critica_prescricao", "")
+    for chave, _ in CATEGORIAS_PRESCRICAO_PADRAO:
+        if not isinstance(p.get(chave), list):
+            p[chave] = []
+    return p
 
-def formatar_campo_clinico(conteudo):
-    if not conteudo:
-        return ""
-    if isinstance(conteudo, str):
-        return conteudo.strip()
-    if isinstance(conteudo, list):
-        return "\n".join(f"• {formatar_valor_simples(item)}" for item in conteudo if formatar_valor_simples(item))
-    if isinstance(conteudo, dict):
-        linhas = []
-        for chave, valor in conteudo.items():
-            rotulo = formatar_rotulo(chave)
-            if isinstance(valor, list):
-                linhas.append(f"{rotulo}:")
-                linhas.extend(f"  • {formatar_valor_simples(sub)}" for sub in valor if formatar_valor_simples(sub))
-            else:
-                val_txt = formatar_valor_simples(valor)
-                if val_txt:
-                    linhas.append(f"{rotulo}: {val_txt}")
-        return "\n".join(linhas)
-    return str(conteudo).strip()
-
-def extrair_identificacao_limpa(identificacao):
-    if isinstance(identificacao, dict):
-        nome = str(identificacao.get("nome") or identificacao.get("identificacao") or "").strip() or "Paciente Importado"
-        saps = str(identificacao.get("saps3") or "").strip()
-        return f"{nome} (SAPS 3: {saps})" if saps else nome
-    return formatar_valor_simples(identificacao) or "Paciente Importado"
-
-def migrar_evolucoes(paciente):
-    if isinstance(paciente.get("evolucoes_lista"), list) and paciente["evolucoes_lista"]:
-        return paciente["evolucoes_lista"]
-    raw = (paciente.get("evolucao_livre") or "").strip()
-    if not raw:
-        return []
-    lista = []
-    for idx, b in enumerate(re.split(r"\n\s*\n+", raw)):
-        b = b.strip()
-        if not b:
-            continue
-        m = re.match(r"^\[([^\]]+)\]\s*(.*)$", b, flags=re.S)
-        dt_str, txt_str = (m.group(1).strip(), m.group(2).strip()) if m else ("Registro anterior", b)
-        lista.append({
-            "id": f"evo_{idx}_{datetime.utcnow().timestamp()}".replace(".", "_"),
-            "data_hora": dt_str,
-            "texto": txt_str
-        })
-    return lista
-
-def sincronizar_texto_evolucoes(paciente):
-    partes = [
-        f"[{item.get('data_hora', '').strip()}] {item.get('texto', '').strip()}" if item.get("data_hora") else item.get("texto", "").strip()
-        for item in paciente.get("evolucoes_lista", []) if item.get("texto", "").strip()
-    ]
-    paciente["evolucao_livre"] = "\n\n".join(partes)
-
-def extrair_data_do_texto(texto, data_padrao):
-    if not texto:
-        return data_padrao
-    m_full = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", texto)
-    if m_full:
-        try:
-            return date(int(m_full.group(3)), int(m_full.group(2)), int(m_full.group(1)))
-        except ValueError:
-            pass
-    return data_padrao
-
-def _texto_para_linhas_itens(texto_legado):
-    if not (texto_legado or "").strip():
-        return []
-    return [
-        re.sub(r"^\s*(?:•|-|\*|\d+[.)])\s*", "", linha).strip()
-        for linha in texto_legado.strip().splitlines()
-        if re.sub(r"^\s*(?:•|-|\*|\d+[.)])\s*", "", linha).strip()
-    ]
-
-def normalizar_texto_prescricao(texto):
-    s = re.sub(r"\s{2,}", " ", str(texto or "")).strip()
-    if not s:
-        return ""
-    s = re.sub(r"\bCPR\b", "comprimido", s, flags=re.I)
-    s = re.sub(r"\bCAP\b", "cápsula", s, flags=re.I)
-    s = re.sub(r"\bAMP\b", "ampola", s, flags=re.I)
-    s = re.sub(r"\bFR\b", "frasco", s, flags=re.I)
-    s = re.sub(r"\bBSN\b", "", s, flags=re.I)
-    s = re.sub(r",\s+", " ", s)
-    s = re.sub(r"\s{2,}", " ", s).strip()
-    preservar_lower = {
-        "mg": "mg", "mcg": "mcg", "ml": "mL", "g": "g", "ui": "UI",
-        "vo": "VO", "ev": "EV", "iv": "IV", "sc": "SC", "im": "IM",
-        "sn": "SN", "sf": "SF", "sg": "SG", "rl": "RL", "sne": "SNE",
-        "sng": "SNG", "ssvv": "SSVV",
-    }
-    def _repl_token(match):
-        tok = match.group(0)
-        low = tok.lower()
-        if low in preservar_lower:
-            return preservar_lower[low]
-        if len(tok) >= 2 and tok.isupper():
-            return low
-        return tok
-    s = re.sub(r"[A-Za-zÀ-ÖØ-öø-ÿ]+", _repl_token, s)
-    return s[0].upper() + s[1:] if s else ""
-
-def migrar_prescricao_itens(paciente):
-    chaves_padrao = [c for c, _, _ in CATEGORIAS_PRESCRICAO_PADRAO]
-    for chave in chaves_padrao:
-        if not isinstance(paciente.get(chave), list):
-            paciente[chave] = []
-    ordem_atual = paciente.get("presc_ordem_topicos")
-    if not isinstance(ordem_atual, list) or not ordem_atual:
-        paciente["presc_ordem_topicos"] = list(chaves_padrao)
-    else:
-        limpa_ordem = [k for k in ordem_atual if k in TITULOS_PRESCRICAO_POR_CHAVE]
-        for k in chaves_padrao:
-            if k not in limpa_ordem:
-                limpa_ordem.append(k)
-        paciente["presc_ordem_topicos"] = limpa_ordem
-
-def _limpar_item_prescricao(texto):
-    s = normalizar_texto_prescricao(re.sub(r"^\s*(?:•|-|\*|\d+[.)])\s*", "", str(texto or "")).strip())
-    if s and s[-1] not in ".!?":
-        s += "."
-    return s
-
-def montar_modelo_prescricao(paciente):
-    migrar_prescricao_itens(paciente)
-    blocos_md, blocos_texto = [], []
-    for chave_lista in paciente.get("presc_ordem_topicos", []):
-        titulo = TITULOS_PRESCRICAO_POR_CHAVE.get(chave_lista, formatar_rotulo(chave_lista))
-        itens_brutos = [str(x).strip() for x in paciente.get(chave_lista, []) if str(x).strip()]
-        if itens_brutos:
-            itens_limpos = [_limpar_item_prescricao(x) for x in itens_brutos]
-            blocos_md.append(f"**{titulo}**\n" + "\n".join(f"- {item}" for item in itens_limpos))
-            blocos_texto.append(f"{titulo}:\n" + "\n".join(f"  - {item}" for item in itens_limpos))
-    return "\n\n".join(blocos_md), "\n\n".join(blocos_texto)
-
-def combinar_prescricao_para_analise(paciente):
-    _, texto_estruturado = montar_modelo_prescricao(paciente)
-    return texto_estruturado.strip() or (paciente.get("prescricao_modelo") or paciente.get("prescricao") or "").strip()
-
-def _parse_data_curva(data_str):
-    s = (data_str or "").strip()
-    for fmt in ("%d/%m/%Y", "%d/%m/%y", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(s, fmt)
-        except ValueError:
-            pass
-    return None
-
-def _parse_numero_curva(val_str):
-    s = str(val_str or "").strip().replace(",", ".")
-    m = re.search(r"-?\d+(?:\.\d+)?", s)
-    if not m:
-        return None
-    try:
-        return float(m.group(0))
-    except ValueError:
-        return None
-
-def _migrar_gasometrias_e_serie(paciente):
-    gaso_legado = (paciente.get("exames_gasometrias") or "").strip()
-    if gaso_legado:
-        if not (paciente.get("exames_gasometrias_arteriais") or "").strip() and not (paciente.get("exames_gasometrias_venosas") or "").strip():
-            linhas_art, linhas_ven = [], []
-            for bloco in re.split(r"\n\s*\n+", gaso_legado):
-                b = bloco.strip()
-                if not b:
-                    continue
-                if re.search(r"\b(venosa|venoso|svco2|svc)\b", b, flags=re.I) and not re.search(r"\b(arterial|gaso\s*art)\b", b, flags=re.I):
-                    linhas_ven.append(b)
-                else:
-                    linhas_art.append(b)
-            paciente["exames_gasometrias_arteriais"] = "\n\n".join(linhas_art)
-            paciente["exames_gasometrias_venosas"] = "\n\n".join(linhas_ven)
-        paciente["exames_gasometrias"] = ""
-    paciente.setdefault("exames_gasometrias_arteriais", "")
-    paciente.setdefault("exames_gasometrias_venosas", "")
-    paciente.setdefault("exames_imagem", "")
-    paciente.setdefault("interpretacao_imagem", "")
-    if not isinstance(paciente.get("exames_serie"), list):
-        paciente["exames_serie"] = []
-
-def _extrair_curva_regex(texto_fonte):
-    """Fallback automático para extrair pontos numéricos seriados mesmo sem depender de JSON da IA."""
-    pontos = []
-    if not (texto_fonte or "").strip():
-        return pontos
-    padroes = [
-        (r"\b(?:cr|creatinina)\s*[:=]?\s*(\d+[.,]\d+)", "Creatinina"),
-        (r"\b(?:hb|hemoglobina)\s*[:=]?\s*(\d+[.,]\d+)", "Hb"),
-        (r"\b(?:ht|hemat[oó]crito)\s*[:=]?\s*(\d+[.,]\d+)", "Ht"),
-        (r"\b(?:leuc[oó]citos?|leuco)\s*[:=]?\s*(\d+[.,]?\d*)", "Leucócitos"),
-        (r"\b(?:plaquetas?|pq)\s*[:=]?\s*(\d+[.,]?\d*)", "Plaquetas"),
-        (r"\bpcr\s*[:=]?\s*(\d+[.,]?\d*)", "PCR"),
-        (r"\b(?:ureia|ur[eé]ia)\s*[:=]?\s*(\d+[.,]?\d*)", "Ureia"),
-        (r"\bna\+?\s*[:=]?\s*(\d+[.,]?\d*)", "Na"),
-        (r"\bk\+?\s*[:=]?\s*(\d+[.,]\d+)", "K"),
-        (r"\blactato\s*[:=]?\s*(\d+[.,]?\d*)", "Lactato"),
-        (r"\bggt\s*[:=]?\s*(\d+[.,]?\d*)", "GGT"),
-    ]
-    for bloco in re.split(r"\n\s*\n+", texto_fonte):
-        dt_m = re.search(r"\b(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}/\d{1,2}/\d{2})\b", bloco)
-        dt_str = dt_m.group(1) if dt_m else date.today().strftime("%d/%m/%Y")
-        for pat, nome_ex in padroes:
-            for m in re.finditer(pat, bloco, flags=re.I):
-                val_str = m.group(1).replace(",", ".")
-                if _parse_numero_curva(val_str) is not None:
-                    pontos.append({"data": dt_str, "exame": nome_ex, "valor": val_str, "origem": "auto"})
-    return pontos
-
-def sincronizar_curva_automatica(paciente):
-    """Atualiza exames_serie automaticamente a partir dos textos de exames e evoluções."""
-    _migrar_gasometrias_e_serie(paciente)
-    base_txt = "\n\n".join([
-        paciente.get("exames_gasometrias_arteriais", ""),
-        paciente.get("exames_gasometrias_venosas", ""),
-        paciente.get("exames_laboratoriais", ""),
-        paciente.get("exames", ""),
-        paciente.get("evolucao_livre", ""),
-    ])
-    novos = _extrair_curva_regex(base_txt)
-    if not novos:
-        return
-    existentes = {(r.get("data"), r.get("exame"), str(r.get("valor"))) for r in paciente["exames_serie"]}
-    for item in novos:
-        chave = (item["data"], item["exame"], item["valor"])
-        if chave not in existentes:
-            paciente["exames_serie"].append(item)
-            existentes.add(chave)
-
-def combinar_exames_para_analise(paciente):
-    _migrar_gasometrias_e_serie(paciente)
-    partes = []
-    for rot, ch in [
-        ("GASOMETRIAS ARTERIAIS", "exames_gasometrias_arteriais"),
-        ("GASOMETRIAS VENOSAS", "exames_gasometrias_venosas"),
-        ("EXAMES LABORATORIAIS", "exames_laboratoriais"),
-        ("CULTURAS", "exames_culturas"),
-        ("LAUDOS DE IMAGEM", "exames_imagem"),
-        ("OUTROS EXAMES", "exames"),
-    ]:
-        if (paciente.get(ch) or "").strip():
-            partes.append(f"{rot}:\n{paciente[ch].strip()}")
-    if paciente.get("exames_serie"):
-        linhas_s = [
-            f"- {r.get('data', '')} | {r.get('exame', '')}: {r.get('valor', '')} ({r.get('origem', '')})"
-            for r in paciente["exames_serie"]
-        ]
-        partes.append("SÉRIE / CURVA DE EXAMES:\n" + "\n".join(linhas_s))
-    return "\n\n".join(partes)
-
-def obter_fontes_combinadas(dados, incluir_sistema=None, limite_chars=18000):
-    if incluir_sistema is None:
-        incluir_sistema = bool(dados.get("usar_fontes_sistema", True))
-    blocos = []
-    if incluir_sistema and FONTES_DO_SISTEMA.strip():
-        blocos.append(FONTES_DO_SISTEMA.strip())
-    refs_usuario = (dados.get("referencias_texto") or "").strip()
-    if refs_usuario:
-        blocos.append(f"[REFERÊNCIAS E PDFs ANEXADOS]\n{refs_usuario}")
-    return ("\n\n".join(blocos) or "Nenhuma fonte cadastrada.")[:limite_chars]
-
-def extrair_texto_pdf(arquivo_pdf, max_paginas=120, max_chars=80000):
-    leitor = PdfReader(arquivo_pdf)
-    total = len(leitor.pages)
-    partes, chars = [], 0
-    for idx in range(min(total, max_paginas)):
-        txt_pag = leitor.pages[idx].extract_text() or ""
-        if txt_pag.strip():
-            bloco = f"[Pág. {idx + 1}]\n{txt_pag.strip()}\n"
-            partes.append(bloco)
-            chars += len(bloco)
-            if chars >= max_chars:
-                break
-    return "\n".join(partes)[:max_chars], total
-
-def normalizar_dados(dados):
-    dados.setdefault("pacientes", [])
-    dados.setdefault("referencias_texto", "")
-    dados.setdefault("usar_fontes_sistema", True)
-    dados.setdefault("caderno_erros", [])
-    dados.setdefault("registro_provas", [])
-    dados["estrutura_subrodizios"] = mesclar_estrutura(dados.get("estrutura_subrodizios"))
-    for q in dados["caderno_erros"]:
-        q.setdefault("fotos", [])
-        q.setdefault("usar_refs_gerais", True)
-        q.setdefault("revisao", "")
-        q.setdefault("flashcard", "")
-    for p in dados["pacientes"]:
-        p["identificacao"] = extrair_identificacao_limpa(p.get("identificacao", ""))
-        for campo in ["admissao", "evolucao_livre", "exames", "prescricao", "procedimentos"]:
-            if isinstance(p.get(campo), (dict, list)):
-                p[campo] = formatar_campo_clinico(p[campo])
-        p.setdefault("fotos", [])
-        p.setdefault("sintese", "")
-        p.setdefault("sintese_caso", "")
-        p.setdefault("interpretacao_caso", "")
-        p.setdefault("interpretacao_exames", "")
-        p.setdefault("interpretacao_imagem", "")
-        p.setdefault("resumo_soap", "")
-        p.setdefault("resumo_evolucoes", "")
-        p.setdefault("justificativa_prescricao", "")
-        p.setdefault("interpretacao_farmacos", "")
-        p.setdefault("exames_serie", [])
-        p.setdefault("exames_gasometrias", "")
-        p.setdefault("exames_gasometrias_arteriais", "")
-        p.setdefault("exames_gasometrias_venosas", "")
-        p.setdefault("exames_laboratoriais", "")
-        p.setdefault("exames_culturas", "")
-        p.setdefault("exames_imagem", "")
-        p.setdefault("prescricao_modelo", "")
-        _migrar_gasometrias_e_serie(p)
-        migrar_prescricao_itens(p)
-        p["evolucoes_lista"] = migrar_evolucoes(p)
-        sincronizar_texto_evolucoes(p)
-    return dados
 
 def carregar_dados():
     try:
         resp = supabase.table("caderno_estado").select("dados").eq("id", "principal").execute()
         if resp.data and resp.data[0].get("dados"):
-            dados_normalizados = normalizar_dados(resp.data[0]["dados"])
-            st.session_state["cache_dados_supabase"] = dados_normalizados
-            return dados_normalizados
+            dados = resp.data[0]["dados"]
+            dados.setdefault("pacientes", [])
+            dados.setdefault("referencias_texto", "")
+            dados.setdefault("usar_fontes_sistema", True)
+            for p in dados["pacientes"]:
+                normalizar_paciente(p)
+            st.session_state["cache_dados"] = dados
+            return dados
     except Exception as e:
-        st.warning(f"Não foi possível conectar ao Supabase agora: {e}")
-        if "cache_dados_supabase" in st.session_state:
-            return st.session_state["cache_dados_supabase"]
-    padrao = estrutura_vazia()
-    st.session_state["cache_dados_supabase"] = padrao
-    return padrao
+        st.warning(f"Falha ao ler Supabase: {e}")
+        if "cache_dados" in st.session_state:
+            return st.session_state["cache_dados"]
+    dados = estrutura_vazia()
+    st.session_state["cache_dados"] = dados
+    return dados
+
 
 def salvar_dados(dados):
-    normalizar_dados(dados)
-    st.session_state["cache_dados_supabase"] = dados
+    st.session_state["cache_dados"] = dados
     try:
         supabase.table("caderno_estado").upsert({
             "id": "principal",
             "dados": dados,
-            "atualizado_em": datetime.utcnow().isoformat()
+            "atualizado_em": datetime.utcnow().isoformat(),
         }).execute()
         return True
     except Exception as e:
-        st.error(f"Falha ao salvar no Supabase: {e}")
+        st.error(f"Erro ao salvar no Supabase: {e}")
         return False
 
-def upload_foto_supabase(arquivo, pasta_id):
-    try:
-        timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
-        nome_limpo = arquivo.name.replace(" ", "_")
-        caminho = f"{pasta_id}/{timestamp}_{nome_limpo}"
-        supabase.storage.from_(BUCKET_FOTOS).upload(
-            path=caminho,
-            file=arquivo.getvalue(),
-            file_options={"content-type": arquivo.type or "image/jpeg"}
-        )
-        return caminho
-    except Exception as e:
-        st.error(f"Erro ao enviar foto: {e}")
-        return None
 
-def obter_url_foto(caminho, forcar_renovacao=False):
-    if not caminho:
-        return None
-    cache_urls = st.session_state.setdefault("cache_urls_fotos", {})
-    agora = time.time()
-    item = cache_urls.get(caminho)
-    if not forcar_renovacao and item and item.get("expira_em", 0) > agora:
-        return item.get("url")
-    try:
-        signed = supabase.storage.from_(BUCKET_FOTOS).create_signed_url(caminho, 3600)
-        url = signed.get("signedURL") or signed.get("signedUrl")
-        if url:
-            cache_urls[caminho] = {"url": url, "expira_em": agora + 3300}
-            return url
-    except Exception:
-        pass
-    return item.get("url") if item else None
-
-def gerar_resposta_gemini(prompt):
+def chamar_gemini(prompt, partes_extra=None):
+    conteudo = [prompt]
+    if partes_extra:
+        conteudo.extend(partes_extra)
     ultimo_erro = None
     for modelo in MODELOS_GEMINI:
         for tentativa in range(3):
             try:
-                resp = client.models.generate_content(model=modelo, contents=prompt)
+                resp = client.models.generate_content(model=modelo, contents=conteudo)
                 if resp and resp.text:
-                    return resp.text
+                    return resp.text.strip()
             except Exception as e:
                 ultimo_erro = e
                 msg = str(e)
-                if "503" in msg or "UNAVAILABLE" in msg or "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+                if any(tok in msg for tok in ("429", "503", "UNAVAILABLE", "RESOURCE_EXHAUSTED")):
                     time.sleep(1.5 * (tentativa + 1))
                     continue
                 break
-    st.error(f"Erro ao consultar o Gemini: {ultimo_erro}")
+    st.error(f"Falha no Gemini: {ultimo_erro}")
     return None
 
-def _acrescentar_texto_sem_duplicar(atual, novo):
-    a, n = (atual or "").strip(), (novo or "").strip()
-    if not n:
-        return a
-    if not a or n in a:
-        return n if not a else a
-    return f"{a}\n\n{n}"
 
-def extrair_exames_de_texto_clinico(texto_fonte):
-    if not (texto_fonte or "").strip():
+def extrair_json(texto):
+    if not texto:
         return None
-    prompt = f"""
-    Analise o texto clínico abaixo e extraia APENAS os exames explicitamente mencionados.
-    Retorne um JSON válido:
-    {{
-      "gasometrias_arteriais": "",
-      "gasometrias_venosas": "",
-      "laboratoriais": "",
-      "culturas": "",
-      "outros": "",
-      "serie": [
-        {{"data": "DD/MM/AAAA", "exame": "Hb", "valor": "10.1", "origem": "arterial/venosa/lab"}}
+    limpo = re.sub(r"^```(?:json)?\s*|\s*```$", "", texto.strip(), flags=re.I | re.S)
+    try:
+        return json.loads(limpo)
+    except Exception:
+        m = re.search(r"\{.*\}", limpo, flags=re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                return None
+    return None
+
+
+def catalogo_categoria(paciente, categoria):
+    base = list(CATEGORIAS_EXAMES_LAB.get(categoria, []))
+    extras = paciente.get("exames_custom_cat", {}).get(categoria, [])
+    nomes = {x[0].lower() for x in base}
+    for item in extras:
+        if isinstance(item, (list, tuple)) and len(item) >= 2 and item[0].lower() not in nomes:
+            base.append((item[0], item[1], item[2] if len(item) > 2 else None, item[3] if len(item) > 3 else None))
+    return base
+
+
+def parse_dt(dt_str):
+    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(str(dt_str).strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def classificar_tendencia(parametro, df_param):
+    if len(df_param) < 2:
+        return "Dados insuficientes", "Coletas insuficientes para avaliar tendência longitudinal."
+    df_s = df_param.sort_values("_dt").reset_index(drop=True)
+    vals = df_s["valor"].tolist()
+    primeiro, ultimo = vals[0], vals[-1]
+    media = sum(vals) / len(vals)
+    denom = abs(media) if abs(media) > 1e-9 else 1.0
+    var_pct = ((ultimo - primeiro) / denom) * 100.0
+
+    diffs = [vals[i] - vals[i - 1] for i in range(1, len(vals))]
+    pos = sum(1 for d in diffs if d > 0)
+    neg = sum(1 for d in diffs if d < 0)
+
+    if abs(var_pct) < 8.0 and (pos == 0 or neg == 0 or max(vals) - min(vals) <= 0.1 * denom):
+        rotulo = "Estável"
+    elif pos > 0 and neg > 0 and min(pos, neg) >= max(1, len(diffs) // 2):
+        rotulo = "Oscilante"
+    elif ultimo > primeiro and pos >= neg:
+        rotulo = "Ascendente"
+    elif ultimo < primeiro and neg >= pos:
+        rotulo = "Descendente"
+    else:
+        rotulo = "Oscilante"
+
+    p_low = parametro.lower()
+    if rotulo == "Dados insuficientes":
+        nota = "Sem tendência definida."
+    elif "pcr" in p_low or "procalcitonina" in p_low or "lactato" in p_low:
+        nota = "Queda pode indicar resposta/redução de atividade; alta exige reavaliação de foco ou perfusão." if rotulo == "Descendente" else "Elevação ou oscilação requer correlação infecciosa/hemodinâmica."
+    elif "hemoglobina" in p_low or "plaquetas" in p_low:
+        nota = "Queda numérica NÃO equivale a melhora: investigar sangramento, hemodiluição ou consumo." if rotulo == "Descendente" else "Recuperação/elevação a correlacionar com transfusão ou medula."
+    elif "creatinina" in p_low or "ureia" in p_low:
+        nota = "Elevação sugere piora de função renal/perfusão; queda pode refletir recuperação ou perda de massa muscular." if rotulo == "Ascendente" else "Redução a interpretar junto com débito urinário e volemia."
+    else:
+        nota = f"Variação acumulada de {var_pct:+.1f}% entre a 1ª e a última coleta; interpretar conforme alvo clínico."
+    return rotulo, nota
+
+
+def adicionar_exames_dedup(paciente, novos_itens):
+    existentes = paciente.setdefault("exames_registros", [])
+    chaves = {
+        (
+            str(r.get("coletado_em", "")).strip(),
+            str(r.get("categoria", "")).strip().lower(),
+            str(r.get("amostra", "")).strip().lower(),
+            str(r.get("parametro", "")).strip().lower(),
+        )
+        for r in existentes
+    }
+    inseridos = 0
+    for item in novos_itens:
+        try:
+            val = float(str(item.get("valor", "")).replace(",", "."))
+        except ValueError:
+            continue
+        dt_obj = parse_dt(item.get("coletado_em", ""))
+        dt_norm = dt_obj.strftime("%d/%m/%Y %H:%M") if dt_obj else str(item.get("coletado_em", "")).strip()
+        cat = str(item.get("categoria") or "Outros exames").strip()
+        amostra = str(item.get("amostra") or "").strip()
+        param = str(item.get("parametro") or "").strip()
+        if not param:
+            continue
+        chave = (dt_norm, cat.lower(), amostra.lower(), param.lower())
+        if chave in chaves:
+            continue
+        chaves.add(chave)
+        existentes.append({
+            "id": f"lab_{int(time.time() * 1000)}_{inseridos}",
+            "categoria": cat,
+            "amostra": amostra,
+            "parametro": param,
+            "valor": val,
+            "unidade": str(item.get("unidade") or "").strip(),
+            "ref_min": item.get("ref_min"),
+            "ref_max": item.get("ref_max"),
+            "coletado_em": dt_norm,
+            "revisado": bool(item.get("revisado", True)),
+            "alerta": str(item.get("alerta") or "").strip(),
+        })
+        inseridos += 1
+    existentes.sort(key=lambda r: parse_dt(r.get("coletado_em", "")) or datetime.min)
+    return inseridos
+
+
+def extrair_exames_de_pdf(arquivo_pdf):
+    raw_bytes = arquivo_pdf.getvalue()
+    leitor = PdfReader(arquivo_pdf)
+    textos = []
+    for i, pag in enumerate(leitor.pages):
+        t = (pag.extract_text() or "").strip()
+        if t:
+            textos.append(f"[Pág {i + 1}]\n{t}")
+    texto_pdf = "\n\n".join(textos)
+
+    prompt = """
+    Extraia resultados laboratoriais deste documento (várias datas/coletas separadas).
+    Não invente valores, datas ou unidades. Se houver dúvida de leitura/OCR, preencha "alerta" e marque "revisado": false.
+    Responda EXCLUSIVAMENTE em JSON:
+    {
+      "itens": [
+        {
+          "coletado_em": "DD/MM/AAAA HH:MM ou DD/MM/AAAA",
+          "categoria": "Hemograma|Função renal e eletrólitos|Função hepática|Função tireoidiana|Gasometria|Provas inflamatórias e infecciosas|Metabolismo glicídico|Perfil lipídico|Marcadores cardíacos|Outros exames",
+          "amostra": "arterial|venosa|",
+          "parametro": "nome do exame",
+          "valor": 0.0,
+          "unidade": "unidade",
+          "ref_min": null,
+          "ref_max": null,
+          "revisado": true,
+          "alerta": ""
+        }
       ]
-    }}
-    Não invente valores nem adicione comentários fora do JSON.
-
-    TEXTO:
-    {texto_fonte}
+    }
     """
-    res = gerar_resposta_gemini(prompt)
-    if not res:
-        return None
-    try:
-        obj = json.loads(res.replace("```json", "").replace("```", "").strip())
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return {"outros": res.strip()}
+    partes = []
+    if len(texto_pdf) >= 120:
+        partes.append(f"TEXTO EXTRAÍDO DO PDF:\n{texto_pdf[:35000]}")
+    else:
+        # Fallback OCR / leitura multimodal direta do PDF digitalizado
+        partes.append(
+            types.Part.from_bytes(data=raw_bytes, mime_type="application/pdf")
+        )
+        prompt += "\nDocumento possivelmente digitalizado: aplique leitura OCR cuidadosa e sinalize incertezas."
 
-def _aplicar_exames_extraidos(paciente, obj_ex):
-    _migrar_gasometrias_e_serie(paciente)
-    if obj_ex.get("gasometrias_arteriais"):
-        paciente["exames_gasometrias_arteriais"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_gasometrias_arteriais", ""), formatar_campo_clinico(obj_ex["gasometrias_arteriais"])
-        )
-    if obj_ex.get("gasometrias_venosas"):
-        paciente["exames_gasometrias_venosas"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_gasometrias_venosas", ""), formatar_campo_clinico(obj_ex["gasometrias_venosas"])
-        )
-    if obj_ex.get("gasometrias"):
-        paciente["exames_gasometrias_arteriais"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_gasometrias_arteriais", ""), formatar_campo_clinico(obj_ex["gasometrias"])
-        )
-    if obj_ex.get("laboratoriais"):
-        paciente["exames_laboratoriais"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_laboratoriais", ""), formatar_campo_clinico(obj_ex["laboratoriais"])
-        )
-    if obj_ex.get("culturas"):
-        paciente["exames_culturas"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames_culturas", ""), formatar_campo_clinico(obj_ex["culturas"])
-        )
-    if obj_ex.get("outros"):
-        paciente["exames"] = _acrescentar_texto_sem_duplicar(
-            paciente.get("exames", ""), formatar_campo_clinico(obj_ex["outros"])
-        )
-    if isinstance(obj_ex.get("serie"), list):
-        existentes = {(r.get("data"), r.get("exame"), str(r.get("valor"))) for r in paciente["exames_serie"]}
-        for item in obj_ex["serie"]:
-            if not isinstance(item, dict):
-                continue
-            dt_s = str(item.get("data") or "").strip()
-            ex_s = str(item.get("exame") or "").strip()
-            val_s = str(item.get("valor") or "").strip()
-            ori_s = str(item.get("origem") or "extraído").strip()
-            if dt_s and ex_s and _parse_numero_curva(val_s) is not None:
-                chave = (dt_s, ex_s, val_s)
-                if chave not in existentes:
-                    paciente["exames_serie"].append({"data": dt_s, "exame": ex_s, "valor": val_s, "origem": ori_s})
-                    existentes.add(chave)
-    sincronizar_curva_automatica(paciente)
+    resp = chamar_gemini(prompt, partes_extra=partes)
+    dados_json = extrair_json(resp)
+    if not isinstance(dados_json, dict) or not isinstance(dados_json.get("itens"), list):
+        return []
+    return dados_json["itens"]
 
-def interpretar_prescricao_pdf_e_anotacoes(texto_pdf, paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
+
+def montar_prescricao_texto(paciente):
+    blocos = []
+    for chave, titulo in CATEGORIAS_PRESCRICAO_PADRAO:
+        itens = [x.strip() for x in paciente.get(chave, []) if x.strip()]
+        if itens:
+            blocos.append(f"{titulo}:\n" + "\n".join(f"- {it}" for it in itens))
+    return "\n\n".join(blocos)
+
+
+def resumo_laboratorial_para_ia(paciente):
+    regs = paciente.get("exames_registros", [])
+    if not regs:
+        return "Sem exames laboratoriais cadastrados (limitação: validar função renal, eletrólitos, hemograma, culturas e glicemia)."
+    linhas = []
+    for r in regs[-80:]:
+        am = f" [{r['amostra']}]" if r.get("amostra") else ""
+        ref = ""
+        if r.get("ref_min") is not None or r.get("ref_max") is not None:
+            ref = f" (ref {r.get('ref_min','?')}–{r.get('ref_max','?')})"
+        linhas.append(f"{r.get('coletado_em','')} | {r.get('categoria','')}{am} | {r.get('parametro')}: {r.get('valor')} {r.get('unidade','')}{ref}")
+    return "\n".join(linhas)
+
+
+def gerar_analise_prescricao_completa(paciente, dados):
+    presc_txt = montar_prescricao_texto(paciente)
+    labs_txt = resumo_laboratorial_para_ia(paciente)
+    fontes = FONTES_DO_SISTEMA
+    if dados.get("usar_fontes_sistema", True) and (dados.get("referencias_texto") or "").strip():
+        fontes += "\n\n" + dados["referencias_texto"][:8000]
+
     prompt = f"""
-    Leia o PDF de prescrição abaixo e retorne APENAS um JSON válido com:
+    Você é um preceptor de clínica médica / UTI. Analise a prescrição abaixo com rigor científico, sem inventar dados ou diagnósticos não informados (se o diagnóstico faltar, declare explicitamente como hipótese).
+    Responda EXCLUSIVAMENTE em JSON válido com exatamente estas 3 chaves:
     {{
-      "presc_itens_cuidados_gerais": [],
-      "presc_itens_dieta": [],
-      "presc_itens_hidratacao": [],
-      "presc_itens_continuos": [],
-      "presc_itens_ev": [],
-      "presc_itens_vo_outras": [],
-      "presc_itens_sintomaticos": [],
-      "presc_itens_enfermagem": [],
-      "anotacoes_finais": "Texto curto e objetivo com interpretação clínica da prescrição."
+      "integrada": "Nível 1 — Interpretação clínica integrada por blocos fisiopatológicos (história clínica sugerida, lógica das associações, objetivos, monitorização, lacunas).",
+      "farmacologica": "Nível 2 — Interpretação farmacológica individual por medicamento, usando os 8 itens (1. Classe, 2. Mecanismo, 3. Local, 4. Objetivo, 5. Efeitos adversos, 6. Interações, 7. Monitorização, 8. Pontos de atenção) com profundidade proporcional à relevância.",
+      "revisao_critica": "Revisão crítica classificando explicitamente cada achado como 'Problema identificado', 'Possível problema' ou 'Ponto de atenção' (doses, frequências, duplicidades, interações, contraindicações, incompatibilidades/vias, ajuste renal/hepático, exames ausentes)."
     }}
-    Não invente itens que não estejam no PDF.
-    Contexto: {paciente.get('identificacao', '')} | Admissão: {(paciente.get('admissao') or '')[:1200]}
-    Referências: {fontes_txt}
-    PDF: {texto_pdf}
-    """
-    res = gerar_resposta_gemini(prompt)
-    if not res:
-        return None
-    try:
-        obj = json.loads(res.replace("```json", "").replace("```", "").strip())
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return {"anotacoes_finais": res.strip()}
 
-def gerar_anotacoes_finais_prescricao(paciente, dados):
-    presc_txt = combinar_prescricao_para_analise(paciente)
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
-    prompt = f"""
-    Faça anotações finais concisas e críticas sobre a prescrição abaixo, correlacionando com o caso clínico (sem inventar dados):
-    - Adequação às hipóteses e metas clínicas
-    - Pontos de atenção (ajuste renal/hepático, diluição, infusão, profilaxias, alergias)
-    - Sugestões de conferência / revisão
-
-    Paciente: {paciente.get('identificacao', '')}
-    Admissão: {(paciente.get('admissao') or '')[:2000]}
-    Exames: {combinar_exames_para_analise(paciente)[:2000]}
-    Prescrição: {presc_txt}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def gerar_interpretacao_farmacos(paciente, dados):
-    presc_txt = combinar_prescricao_para_analise(paciente)
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=10000)
-    prompt = f"""
-    Explique de forma rápida, clara e objetiva cada fármaco/item relevante da prescrição abaixo no formato:
-    - **[Nome do fármaco]**: o que é / classe → para que serve → por que este paciente está usando (sem inventar dados).
-
-    Paciente: {paciente.get('identificacao', '')}
-    Prescrição: {presc_txt}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def gerar_interpretacao_imagem(paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=8000)
-    prompt = f"""
-    Interprete os laudos de exames de imagem abaixo de forma objetiva, correlacionando com o quadro clínico e apontando lacunas ou próximos passos (sem inventar achados):
-
-    Paciente: {paciente.get('identificacao', '')}
-    Admissão: {(paciente.get('admissao') or '')[:1500]}
-    Laudos de imagem:
-    {(paciente.get('exames_imagem') or '')[:4000]}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def gerar_interpretacao_exames(paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=10000)
-    prompt = f"""
-    Faça uma interpretação clínica objetiva e direta dos exames deste paciente (sem inventar valores):
-    - **Gasometrias arteriais e venosas**
-    - **Tendências laboratoriais e curva** (melhora, piora ou estabilidade)
-    - **Culturas / imagem / alertas**
-
-    Paciente: {paciente.get('identificacao', '')}
-    Exames: {combinar_exames_para_analise(paciente)[:4000]}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def gerar_interpretacao_caso(paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
-    prompt = f"""
-    Escreva a interpretação do caso exatamente neste estilo narrativo em atos, tabelas e condutas (sem inventar dados que não estejam no prontuário):
-
-    ## O caso contado como uma história
-    ### O fio condutor
-    (1 frase curta + diagrama em bloco de código ASCII conectando as comorbidades/fatores aos órgãos e desfechos)
-
-    ### Ato 1: os sintomas
-    (História, exame, integração em tópicos, farmacologia)
-
-    ### Ato 2: por que o evento aconteceu?
-    (Tabela comparativa das hipóteses / mecanismos, como pensar, farmacologia)
-
-    ### Ato 3: o rim / órgãos-alvo
-    (Linha do tempo, fisiologia, efeito de fármacos, cascata de complicações)
-
-    ### Ato 4: pistas laboratoriais / hepáticas / complementares
-    (Achados e implicações farmacocinéticas)
-
-    ### Desfecho: o que fazer
-    1. ...
-    2. ...
-    3. ...
-
-    ---
-
-    ## Caso clínico: [título curto]
-    **Em uma frase:** ...
-    **Ajustes de leitura / ressalvas:** ...
-
-    ### 1. Fisiopatologia e hipóteses
-    ### 2. Lacunas na investigação
-    ### 3. Correlação com exames e curva
-    ### 4. Farmacologia aplicada
-    (Tabela Markdown: Fármaco | Como age | Problema aqui | Conduta a considerar)
-    ### 5. Conduta prática (urgente vs. depois)
-
-    DADOS DO PACIENTE:
-    Identificação: {paciente.get('identificacao', '')}
-    CASO: {(paciente.get('sintese_caso') or '')[:3000]}
-    Admissão: {(paciente.get('admissao') or '')[:2000]}
-    Evoluções: {(paciente.get('evolucao_livre') or '')[:2000]}
-    Exames: {combinar_exames_para_analise(paciente)[:3000]}
-    Prescrição: {combinar_prescricao_para_analise(paciente)[:2000]}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def gerar_mnemonico_caso(paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=12000)
-    prompt = f"""
-    Monte o mnemônico **CASO** (Clínica | Achados | Suporte terapêutico | Origem da doença) em Markdown, sem inventar dados:
-    - C — CLÍNICA DO PACIENTE
-    - A — ACHADOS COMPLEMENTARES
-    - S — SUPORTE TERAPÊUTICO
-    - O — ORIGEM DA DOENÇA
-
-    Paciente: {paciente.get('identificacao', '')}
-    Admissão: {(paciente.get('admissao') or '')[:3000]}
-    Evoluções: {(paciente.get('evolucao_livre') or '')[:3000]}
-    Exames: {combinar_exames_para_analise(paciente)[:3500]}
-    Prescrição: {combinar_prescricao_para_analise(paciente)[:2500]}
-    Procedimentos: {(paciente.get('procedimentos') or '')[:1800]}
-    Fontes: {fontes_txt}
-    """
-    res = gerar_resposta_gemini(prompt)
-    return res.strip() if res else None
-
-def atualizar_resumo_soap(paciente, dados):
-    fontes_txt = obter_fontes_combinadas(dados, limite_chars=15000)
-    prompt_soap = f"""
-    Elabore um resumo clínico conciso e claro no formato **SOAP** (Subjetivo, Objetivo, Avaliação, Plano).
     IDENTIFICAÇÃO: {paciente.get('identificacao', '')}
-    ADMISSÃO: {paciente.get('admissao', '')}
-    EVOLUÇÕES: {paciente.get('evolucao_livre', '')}
-    EXAMES: {combinar_exames_para_analise(paciente)}
-    PRESCRIÇÃO: {combinar_prescricao_para_analise(paciente)}
-    FONTES: {fontes_txt}
+    ADMISSÃO / EVOLUÇÕES: {paciente.get('admissao', '')} | {paciente.get('evolucao_livre', '')}
+    PRESCRIÇÃO:
+    {presc_txt}
+
+    EXAMES E SÉRIES TEMPORAIS:
+    {labs_txt}
+
+    FONTES:
+    {fontes}
     """
-    res = gerar_resposta_gemini(prompt_soap)
-    if res:
-        paciente["resumo_soap"] = res.strip()
+    resp = chamar_gemini(prompt)
+    parsed = extrair_json(resp)
+    if not isinstance(parsed, dict):
+        return False
+    paciente["analise_prescricao_integrada"] = str(parsed.get("integrada") or "").strip()
+    paciente["analise_prescricao_farmaco"] = str(parsed.get("farmacologica") or "").strip()
+    paciente["revisao_critica_prescricao"] = str(parsed.get("revisao_critica") or "").strip()
+    return True
+
+
+def gerar_resumo_caso(paciente, dados):
+    prompt = f"""
+    Elabore um resumo clínico fiel aos dados fornecidos em JSON com chaves "sintese_caso" e "interpretacao_caso".
+    Paciente: {paciente.get('identificacao', '')}
+    Admissão: {paciente.get('admissao', '')}
+    Evoluções: {paciente.get('evolucao_livre', '')}
+    Exames: {resumo_laboratorial_para_ia(paciente)}
+    Prescrição: {montar_prescricao_texto(paciente)}
+    """
+    parsed = extrair_json(chamar_gemini(prompt))
+    if isinstance(parsed, dict):
+        paciente["sintese_caso"] = str(parsed.get("sintese_caso") or "").strip()
+        paciente["interpretacao_caso"] = str(parsed.get("interpretacao_caso") or "").strip()
         return True
     return False
 
-def formatar_flashcard_html(texto_fc):
-    linhas = [l.rstrip() for l in (texto_fc or "").splitlines() if l.strip()]
-    if not linhas:
-        return ""
-    idx_inicio = 0
-    html_parts = []
-    if linhas[0].strip().lower().startswith("resposta:"):
-        html_parts.append(f"<p><strong>{html.escape(linhas[0].strip())}</strong></p>")
-        idx_inicio = 1
-    em_ul = False
-    for linha in linhas[idx_inicio:]:
-        m_top = re.match(r"^\s*(?:•|-|\*)\s+(.*)$", linha)
-        if m_top:
-            if not em_ul:
-                html_parts.append("<ul>")
-                em_ul = True
-            html_parts.append(f"<li>{html.escape(m_top.group(1).strip())}</li>")
-        else:
-            if em_ul:
-                html_parts.append("</ul>")
-                em_ul = False
-            html_parts.append(f"<p>{html.escape(linha.strip())}</p>")
-    if em_ul:
-        html_parts.append("</ul>")
-    return "".join(html_parts)
 
-def gerar_flashcard_questao(questao, dados_app):
-    refs = obter_fontes_combinadas(dados_app, limite_chars=10000) if questao.get("usar_refs_gerais", True) else ""
-    prompt_fc = f"""
-    Gere um flashcard clínico curto com Resposta, parágrafo síntese e tópicos em bullet.
-    Assunto: {questao.get('assunto', '')}
-    Enunciado: {questao.get('enunciado', '')}
-    Alternativas: {questao.get('alternativas', '')}
-    Correta: {questao.get('resposta_correta', '')}
-    Referências: {refs}
-    """
-    res = gerar_resposta_gemini(prompt_fc)
-    return res.strip() if res else None
-
-def extrair_questoes_prova_pdf(texto_pdf, nome_prova):
-    prompt = f"""
-    Extraia as questões objetivas da prova "{nome_prova}" abaixo como JSON:
-    [{{"numero": "1", "especialidade": "", "assunto": "", "enunciado": "", "alternativas": ""}}]
-    TEXTO: {texto_pdf}
-    """
-    res = gerar_resposta_gemini(prompt)
-    if not res:
-        return []
-    try:
-        dados_q = json.loads(res.replace("```json", "").replace("```", "").strip())
-        return dados_q if isinstance(dados_q, list) else []
-    except Exception:
-        return []
-
-def parsear_gabarito_texto(texto_gab):
-    mapa = {}
-    for linha in (texto_gab or "").splitlines():
-        m = re.match(r"^\s*(\d+)\s*[-:.)]?\s*([A-Ea-e])\b", linha)
-        if m:
-            mapa[str(int(m.group(1)))] = m.group(2).upper()
-    return mapa
-
-def renderizar_prontuario_paciente(paciente, dados):
-    normalizar_dados({"pacientes": [paciente]})
-    st.subheader(f"Prontuário: {paciente['identificacao']}")
-
-    soap_min_key = f"soap_minimizado_{paciente['id']}"
-    st.session_state.setdefault(soap_min_key, False)
-    with st.container(border=True):
-        c1, c2, c3 = st.columns([3.5, 1.25, 1.25])
-        c1.markdown("### Resumo Clínico (SOAP)")
-        if c2.button("Expandir SOAP" if st.session_state[soap_min_key] else "Minimizar SOAP", key=f"btn_min_soap_{paciente['id']}"):
-            st.session_state[soap_min_key] = not st.session_state[soap_min_key]
-            st.rerun()
-        if c3.button("Atualizar SOAP", key=f"btn_upd_soap_{paciente['id']}"):
-            with st.spinner("Atualizando SOAP..."):
-                if atualizar_resumo_soap(paciente, dados) and salvar_dados(dados):
-                    st.rerun()
-        if not st.session_state[soap_min_key] and paciente.get("resumo_soap"):
-            st.markdown(paciente["resumo_soap"])
-
-    aba1, aba2, aba3, aba4, aba5, aba6 = st.tabs([
-        "Admissão", "Evoluções", "Exames", "Prescrições", "Procedimentos & Fotos", "CASO"
-    ])
-
-    with aba1:
-        with st.expander("Extrair admissão de um PDF anexado", expanded=False):
-            pdf_adm = st.file_uploader("Anexar PDF da admissão", type=["pdf"], key=f"pdf_adm_{paciente['id']}")
-            modo_adm = st.radio(
-                "Como aplicar:",
-                ["Acrescentar à admissão existente", "Substituir admissão atual"],
-                horizontal=True,
-                key=f"modo_adm_{paciente['id']}"
-            )
-            if st.button("Extrair Admissão do PDF", key=f"btn_adm_{paciente['id']}") and pdf_adm:
-                txt_pdf, _ = extrair_texto_pdf(pdf_adm, max_paginas=50, max_chars=45000)
-                if txt_pdf.strip():
-                    res = gerar_resposta_gemini(f"Extraia QP, HMA, antecedentes, exame físico e hipóteses:\n{txt_pdf}")
-                    if res:
-                        paciente["admissao"] = res.strip() if modo_adm.startswith("Substituir") else _acrescentar_texto_sem_duplicar(paciente.get("admissao", ""), res.strip())
-                        if salvar_dados(dados):
-                            st.rerun()
-        paciente["admissao"] = st.text_area("Admissão (Anamnese e Exame Físico)", value=paciente.get("admissao", ""), height=220, key=f"adm_{paciente['id']}")
-        col_a1, col_a2 = st.columns([1.2, 1.8])
-        if col_a1.button("Salvar Admissão", key=f"save_adm_{paciente['id']}") and salvar_dados(dados):
-            st.success("Admissão salva.")
-        if col_a2.button("Extrair exames da anamnese / exame físico", key=f"ext_ex_adm_{paciente['id']}"):
-            with st.spinner("Extraindo exames..."):
-                obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
-                if obj_ex:
-                    _aplicar_exames_extraidos(paciente, obj_ex)
-                    if salvar_dados(dados):
-                        st.rerun()
-
-    with aba2:
-        evo_exp_key = f"evo_expandir_todas_{paciente['id']}"
-        st.session_state.setdefault(evo_exp_key, False)
-        ce1, ce2 = st.columns([3.5, 1.5])
-        ce1.markdown("### Evoluções")
-        if ce2.button("Minimizar todas" if st.session_state[evo_exp_key] else "Expandir todas", key=f"btn_toggle_evo_{paciente['id']}"):
-            st.session_state[evo_exp_key] = not st.session_state[evo_exp_key]
-            st.rerun()
-
-        nova_evo = st.text_area("Adicionar evolução(ões)", height=130, key=f"nova_evo_{paciente['id']}")
-        modo_lote_evo = st.radio("Como dividir ao adicionar:", ["Por bloco (linha em branco)", "Cada linha como uma evolução"], horizontal=True, key=f"modo_lote_evo_{paciente['id']}")
-        if st.button("Adicionar Evolução(ões) e Atualizar SOAP", key=f"add_evo_{paciente['id']}") and nova_evo.strip():
-            blocos_evo = [b.strip() for b in re.split(r"\n\s*\n+", nova_evo.strip()) if b.strip()] if modo_lote_evo.startswith("Por bloco") else [l.strip() for l in nova_evo.strip().splitlines() if l.strip()]
-            for bloco in blocos_evo:
-                dt_evo = extrair_data_do_texto(bloco, date.today())
-                paciente["evolucoes_lista"].append({
-                    "id": f"evo_{datetime.utcnow().timestamp()}_{len(paciente['evolucoes_lista'])}".replace(".", "_"),
-                    "data_hora": f"{dt_evo.strftime('%d/%m/%Y')} {datetime.now().strftime('%H:%M')}",
-                    "texto": bloco
-                })
-            sincronizar_texto_evolucoes(paciente)
-            sincronizar_curva_automatica(paciente)
-            salvar_dados(dados)
-            atualizar_resumo_soap(paciente, dados)
-            salvar_dados(dados)
-            st.rerun()
-
-        busca_evo = st.text_input("Filtrar evoluções (data ou termo)", key=f"busca_evo_{paciente['id']}")
-        lista_evo = list(reversed(paciente.get("evolucoes_lista", [])))
-        if busca_evo.strip():
-            termo = busca_evo.strip().lower()
-            lista_evo = [e for e in lista_evo if termo in (e.get("texto", "") + " " + e.get("data_hora", "")).lower()]
-
-        for idx_e, evo in enumerate(lista_evo):
-            previa = (evo.get("texto") or "").replace("\n", " ").strip()
-            titulo_evo = f"{evo.get('data_hora', 'Sem data')} — {previa[:75] + ('...' if len(previa) > 75 else '')}"
-            with st.expander(titulo_evo, expanded=bool(st.session_state[evo_exp_key])):
-                st.markdown(evo.get("texto", ""))
-                if st.button("Excluir esta evolução", key=f"del_evo_{paciente['id']}_{evo.get('id', idx_e)}"):
-                    paciente["evolucoes_lista"] = [x for x in paciente["evolucoes_lista"] if x.get("id") != evo.get("id")]
-                    sincronizar_texto_evolucoes(paciente)
-                    if salvar_dados(dados):
-                        st.rerun()
-
-    with aba3:
-        _migrar_gasometrias_e_serie(paciente)
-        sincronizar_curva_automatica(paciente)
-
-        with st.expander("Extrair exames de um PDF anexado", expanded=False):
-            pdf_ex = st.file_uploader("Anexar PDF de exames", type=["pdf"], key=f"pdf_ex_{paciente['id']}")
-            if st.button("Extrair Exames do PDF", key=f"btn_ex_{paciente['id']}") and pdf_ex:
-                txt_ex, _ = extrair_texto_pdf(pdf_ex, max_paginas=50, max_chars=50000)
-                if txt_ex.strip():
-                    obj_ex = extrair_exames_de_texto_clinico(txt_ex)
-                    if obj_ex:
-                        _aplicar_exames_extraidos(paciente, obj_ex)
-                        if salvar_dados(dados):
-                            st.rerun()
-
-        with st.expander("Laudos de exames de imagem", expanded=False):
-            paciente["exames_imagem"] = st.text_area(
-                "Adicionar / editar laudos de imagem (RNM, TC, ECO, USG, RX)",
-                value=paciente.get("exames_imagem", ""),
-                height=140,
-                key=f"img_laudos_{paciente['id']}"
-            )
-            li1, li2 = st.columns([1.2, 1.3])
-            if li1.button("Salvar laudos de imagem", key=f"save_img_laudos_{paciente['id']}") and salvar_dados(dados):
-                st.success("Laudos de imagem salvos.")
-            if li2.button("Interpretar imagem", key=f"btn_interp_img_{paciente['id']}"):
-                with st.spinner("Interpretando laudos de imagem..."):
-                    interp_img = gerar_interpretacao_imagem(paciente, dados)
-                    if interp_img:
-                        paciente["interpretacao_imagem"] = interp_img
-                        if salvar_dados(dados):
-                            st.rerun()
-            if paciente.get("interpretacao_imagem"):
-                st.markdown(
-                    f'<div class="modelo-prescricao-box">{paciente["interpretacao_imagem"]}</div>',
-                    unsafe_allow_html=True
-                )
-
-        col_ex_btn1, col_ex_btn2 = st.columns([1.6, 1.2])
-        if col_ex_btn1.button("Puxar exames da admissão", key=f"pull_ex_adm_{paciente['id']}"):
-            obj_ex = extrair_exames_de_texto_clinico(paciente.get("admissao", ""))
-            if obj_ex:
-                _aplicar_exames_extraidos(paciente, obj_ex)
-                if salvar_dados(dados):
-                    st.rerun()
-        if col_ex_btn2.button("Interpretar exames", key=f"btn_interp_ex_{paciente['id']}"):
-            with st.spinner("Interpretando exames..."):
-                interp_ex = gerar_interpretacao_exames(paciente, dados)
-                if interp_ex:
-                    paciente["interpretacao_exames"] = interp_ex
-                    if salvar_dados(dados):
-                        st.rerun()
-
-        cg1, cg2 = st.columns(2)
-        paciente["exames_gasometrias_arteriais"] = cg1.text_area("Gasometrias arteriais", value=paciente.get("exames_gasometrias_arteriais", ""), height=120, key=f"gaso_art_{paciente['id']}")
-        paciente["exames_gasometrias_venosas"] = cg2.text_area("Gasometrias venosas", value=paciente.get("exames_gasometrias_venosas", ""), height=120, key=f"gaso_ven_{paciente['id']}")
-        paciente["exames_laboratoriais"] = st.text_area("Laboratório", value=paciente.get("exames_laboratoriais", ""), height=130, key=f"lab_{paciente['id']}")
-        paciente["exames_culturas"] = st.text_area("Culturas", value=paciente.get("exames_culturas", ""), height=105, key=f"cult_{paciente['id']}")
-        paciente["exames"] = st.text_area("Outros exames", value=paciente.get("exames", ""), height=105, key=f"out_ex_{paciente['id']}")
-        if st.button("Salvar Exames", key=f"save_ex_{paciente['id']}"):
-            sincronizar_curva_automatica(paciente)
-            if salvar_dados(dados):
-                st.success("Exames salvos e curva atualizada.")
-                st.rerun()
-
-        if paciente.get("interpretacao_exames"):
-            st.markdown("### Interpretação dos exames")
-            st.markdown(f'<div class="modelo-prescricao-box">{paciente["interpretacao_exames"]}</div>', unsafe_allow_html=True)
-
-        st.divider()
-        st.markdown("### Curva evolutiva de exames (automática)")
-
-        q1, q2, q3, q4, q5 = st.columns([1.2, 1.3, 1.1, 1.2, 1.0])
-        q_data = q1.text_input("Data (DD/MM/AAAA)", value=date.today().strftime("%d/%m/%Y"), key=f"curva_dt_{paciente['id']}")
-        q_tipo = q2.selectbox("Exame", EXAMES_CURVA_OPCOES, key=f"curva_tipo_{paciente['id']}")
-        q_custom = q3.text_input("Se 'Outro', qual?", key=f"curva_custom_{paciente['id']}")
-        q_valor = q4.text_input("Valor", placeholder="Ex.: 1.9 ou 10.1", key=f"curva_val_{paciente['id']}")
-        q_origem = q5.selectbox("Origem", ["lab", "arterial", "venosa"], key=f"curva_ori_{paciente['id']}")
-
-        if st.button("Adicionar à curva", key=f"add_curva_{paciente['id']}"):
-            nome_ex = (q_custom.strip() if q_tipo == "Outro" else q_tipo).strip()
-            if q_data.strip() and nome_ex and _parse_numero_curva(q_valor) is not None:
-                paciente["exames_serie"].append({"data": q_data.strip(), "exame": nome_ex, "valor": q_valor.strip(), "origem": q_origem})
-                if salvar_dados(dados):
-                    st.rerun()
-
-        serie = paciente.get("exames_serie", [])
-        if serie:
-            exames_disp = sorted({r.get("exame", "") for r in serie if r.get("exame")})
-            sel_curvas = st.multiselect("Exames na curva", options=exames_disp, default=exames_disp[:4], key=f"ms_curvas_{paciente['id']}")
-            registros_plot = []
-            for r in serie:
-                if r.get("exame") not in sel_curvas:
-                    continue
-                dt_obj = _parse_data_curva(r.get("data"))
-                num_val = _parse_numero_curva(r.get("valor"))
-                if dt_obj and num_val is not None:
-                    registros_plot.append({"data": dt_obj, "exame": r.get("exame"), "serie": f"{r.get('exame')} ({r.get('origem', 'lab')})", "valor": num_val})
-            if registros_plot:
-                df_plot = pd.DataFrame(registros_plot).sort_values("data")
-                cols_m = st.columns(min(4, len(sel_curvas) or 1))
-                for i_ex, nome_ex in enumerate(sel_curvas):
-                    sub = df_plot[df_plot["exame"] == nome_ex]
-                    if len(sub) >= 1:
-                        primeiro = float(sub.iloc[0]["valor"])
-                        ultimo = float(sub.iloc[-1]["valor"])
-                        diff = ultimo - primeiro
-                        pct = (diff / primeiro * 100.0) if primeiro != 0 else 0.0
-                        cols_m[i_ex % len(cols_m)].metric(
-                            label=nome_ex,
-                            value=f"{ultimo:g}",
-                            delta=f"{diff:+g} ({pct:+.0f}%)" if len(sub) > 1 else "1 ponto"
-                        )
-                pivot = df_plot.pivot_table(index="data", columns="serie", values="valor", aggfunc="last")
-                st.line_chart(pivot)
-
-    with aba4:
-        migrar_prescricao_itens(paciente)
-        with st.expander("Anexar PDF da prescrição", expanded=False):
-            pdf_presc = st.file_uploader("Anexar PDF da prescrição", type=["pdf"], key=f"pdf_presc_{paciente['id']}")
-            if st.button("Extrair Prescrição e Interpretar PDF", key=f"btn_presc_pdf_{paciente['id']}") and pdf_presc:
-                txt_p, _ = extrair_texto_pdf(pdf_presc, max_paginas=50, max_chars=45000)
-                if txt_p.strip():
-                    obj_p = interpretar_prescricao_pdf_e_anotacoes(txt_p, paciente, dados)
-                    if obj_p:
-                        for chave, _, _ in CATEGORIAS_PRESCRICAO_PADRAO:
-                            itens_novos = [normalizar_texto_prescricao(x) for x in (obj_p.get(chave) or []) if str(x).strip()]
-                            if itens_novos:
-                                paciente[chave] = itens_novos
-                        if obj_p.get("anotacoes_finais"):
-                            paciente["justificativa_prescricao"] = str(obj_p["anotacoes_finais"]).strip()
-                        _, txt_mod = montar_modelo_prescricao(paciente)
-                        paciente["prescricao_modelo"] = txt_mod
-                        if salvar_dados(dados):
-                            st.rerun()
-
-        for chave, titulo, ph in CATEGORIAS_PRESCRICAO_PADRAO:
-            val_atual = "\n".join(paciente.get(chave, []))
-            novo_val = st.text_area(titulo, value=val_atual, placeholder=ph, height=85, key=f"presc_{paciente['id']}_{chave}")
-            paciente[chave] = [normalizar_texto_prescricao(x) for x in novo_val.splitlines() if x.strip()]
-
-        md_mod, txt_mod = montar_modelo_prescricao(paciente)
-        paciente["prescricao_modelo"] = txt_mod
-
-        cp1, cp2, cp3 = st.columns([1.1, 1.3, 1.3])
-        if cp1.button("Salvar Prescrição", type="primary", key=f"save_presc_{paciente['id']}") and salvar_dados(dados):
-            st.success("Prescrição salva.")
-        if cp2.button("Interpretar prescrição", key=f"gen_anot_presc_{paciente['id']}"):
-            with st.spinner("Interpretando prescrição..."):
-                anot = gerar_anotacoes_finais_prescricao(paciente, dados)
-                if anot:
-                    paciente["justificativa_prescricao"] = anot
-                    if salvar_dados(dados):
-                        st.rerun()
-        if cp3.button("Interpretar fármacos", key=f"gen_interp_farm_{paciente['id']}"):
-            with st.spinner("Interpretando fármacos..."):
-                interp = gerar_interpretacao_farmacos(paciente, dados)
-                if interp:
-                    paciente["interpretacao_farmacos"] = interp
-                    if salvar_dados(dados):
-                        st.rerun()
-
-        st.divider()
-        st.markdown("### Prescrição completa (atualizada ao preencher)")
-        if md_mod:
-            st.markdown(f'<div class="modelo-prescricao-box">{md_mod}</div>', unsafe_allow_html=True)
-            with st.expander("Copiar prescrição completa (texto puro)", expanded=False):
-                st.code(txt_mod, language="text")
-
-        if paciente.get("justificativa_prescricao"):
-            st.markdown("### Interpretação da prescrição")
-            st.markdown(f'<div class="modelo-prescricao-box">{paciente["justificativa_prescricao"]}</div>', unsafe_allow_html=True)
-        if paciente.get("interpretacao_farmacos"):
-            st.markdown("### Interpretação dos fármacos")
-            st.markdown(f'<div class="modelo-prescricao-box">{paciente["interpretacao_farmacos"]}</div>', unsafe_allow_html=True)
-
-    with aba5:
-        paciente["procedimentos"] = st.text_area("Procedimentos e Laudos", value=paciente.get("procedimentos", ""), height=160, key=f"proc_{paciente['id']}")
-        fotos = st.file_uploader("Fotos", type=["png", "jpg", "jpeg"], accept_multiple_files=True, key=f"fotos_{paciente['id']}")
-        if st.button("Salvar Procedimentos e Fotos", key=f"save_proc_{paciente['id']}"):
-            for f in fotos or []:
-                c = upload_foto_supabase(f, paciente["id"])
-                if c:
-                    paciente["fotos"].append({"caminho": c, "nome": f.name})
-            if salvar_dados(dados):
-                st.success("Salvo.")
-        if paciente.get("fotos"):
-            cols = st.columns(3)
-            for idx, item in enumerate(paciente["fotos"]):
-                url = obter_url_foto(item.get("caminho"))
-                if url:
-                    cols[idx % 3].image(url, caption=item.get("nome", "Foto"), use_container_width=True)
-
-    with aba6:
-        st.markdown("### Mnemônico CASO")
-        cc1, cc2 = st.columns([1.3, 1.3])
-        if cc1.button("Gerar / Atualizar CASO", type="primary", key=f"gen_caso_{paciente['id']}"):
-            with st.spinner("Gerando mnemônico CASO..."):
-                caso_txt = gerar_mnemonico_caso(paciente, dados)
-                if caso_txt:
-                    paciente["sintese_caso"] = caso_txt
-                    if salvar_dados(dados):
-                        st.rerun()
-        if cc2.button("Interpretar CASO", key=f"gen_interp_caso_{paciente['id']}"):
-            with st.spinner("Escrevendo interpretação em atos..."):
-                interp_caso = gerar_interpretacao_caso(paciente, dados)
-                if interp_caso:
-                    paciente["interpretacao_caso"] = interp_caso
-                    if salvar_dados(dados):
-                        st.rerun()
-
-        if paciente.get("sintese_caso"):
-            st.markdown(paciente["sintese_caso"])
-        with st.expander("Editar texto do CASO", expanded=not bool(paciente.get("sintese_caso"))):
-            paciente["sintese_caso"] = st.text_area("CASO (Markdown)", value=paciente.get("sintese_caso", ""), height=240, key=f"txt_caso_{paciente['id']}")
-            if st.button("Salvar CASO", key=f"save_caso_{paciente['id']}") and salvar_dados(dados):
-                st.success("CASO salvo.")
-
-        if paciente.get("interpretacao_caso"):
-            st.divider()
-            st.markdown("### Interpretação do CASO")
-            st.markdown(f'<div class="modelo-prescricao-box">{paciente["interpretacao_caso"]}</div>', unsafe_allow_html=True)
-            with st.expander("Editar interpretação do CASO", expanded=False):
-                paciente["interpretacao_caso"] = st.text_area("Interpretação do CASO", value=paciente.get("interpretacao_caso", ""), height=220, key=f"txt_interp_caso_{paciente['id']}")
-                if st.button("Salvar interpretação do CASO", key=f"save_interp_caso_{paciente['id']}") and salvar_dados(dados):
-                    st.success("Interpretação do CASO salva.")
-
-
+# --- UI PRINCIPAL ---
 dados = carregar_dados()
-estrutura = dados["estrutura_subrodizios"]
-st.session_state.setdefault("area_principal_ativa", "Registro de Pacientes")
-st.session_state.setdefault("prova_pdf_questoes", [])
-st.session_state.setdefault("prova_pdf_nome", "")
 
 with st.sidebar:
     st.title("Caderno Clínico")
-    area_ativa = st.session_state["area_principal_ativa"]
-    if st.button("● Registro de Pacientes" if area_ativa == "Registro de Pacientes" else "Registro de Pacientes", key="btn_card_pacientes", use_container_width=True):
-        st.session_state["area_principal_ativa"] = "Registro de Pacientes"
+    estrutura = dados.get("estrutura_subrodizios", {})
+    anos = list(estrutura.keys()) or ["1º Ano"]
+    ano_sel = st.selectbox("Ano", anos)
+    rods = list(estrutura.get(ano_sel, {}).keys()) or ["Clínica Médica"]
+    rod_sel = st.selectbox("Rodízio", rods)
+    subs = estrutura.get(ano_sel, {}).get(rod_sel, ["Geral"]) or ["Geral"]
+    sub_sel = st.selectbox("Sub-rodízio", subs)
+    dados["usar_fontes_sistema"] = st.checkbox("Incluir diretrizes/RENAME", value=bool(dados.get("usar_fontes_sistema", True)))
+
+with st.expander("+ Novo paciente"):
+    nome_novo = st.text_input("Identificação")
+    adm_novo = st.text_area("Admissão / Anamnese", height=90)
+    if st.button("Criar paciente") and nome_novo.strip():
+        p = normalizar_paciente({
+            "id": f"p_{int(time.time() * 1000)}",
+            "ano": ano_sel,
+            "rodizio": rod_sel,
+            "subrodizio": sub_sel,
+            "identificacao": nome_novo.strip(),
+            "admissao": adm_novo.strip(),
+        })
+        dados["pacientes"].append(p)
+        salvar_dados(dados)
         st.rerun()
-    if st.button("● Caderno de Erros" if area_ativa == "Caderno de Erros" else "Caderno de Erros", key="btn_card_erros", use_container_width=True):
-        st.session_state["area_principal_ativa"] = "Caderno de Erros"
-        st.rerun()
 
-    if area_ativa == "Registro de Pacientes":
-        st.divider()
-        ano = st.selectbox("Ano do Internato", list(estrutura.keys()))
-        rodizio = st.selectbox("Rodízio", list(estrutura[ano].keys()))
-        lista_subs = estrutura[ano][rodizio] or ["Geral"]
-        subrodizio = st.selectbox("Sub-rodízio", lista_subs)
-        st.divider()
-        menu = st.radio(
-            "Seções do registro",
-            ["Meus Pacientes", "Minhas Referências (PDF/Links)", "Importar do Google Docs"],
-            label_visibility="collapsed",
-            key="secao_registro"
-        )
-    else:
-        ano = list(estrutura.keys())[0]
-        rodizio = list(estrutura[ano].keys())[0]
-        subrodizio = estrutura[ano][rodizio][0] if estrutura[ano][rodizio] else "Geral"
-        menu = "Caderno de Erros"
+filtrados = [
+    p for p in dados["pacientes"]
+    if p.get("ano") == ano_sel and p.get("rodizio") == rod_sel and p.get("subrodizio") == sub_sel
+]
+if not filtrados:
+    st.info("Nenhum paciente neste sub-rodízio.")
+    st.stop()
 
-if menu == "Caderno de Erros":
-    st.header("Caderno de Erros")
-    for questao in dados.get("caderno_erros", []):
-        titulo = " · ".join(p for p in [questao.get("assunto") or "Questão", questao.get("prova") or "", questao.get("especialidade") or ""] if p)
-        with st.expander(titulo, expanded=False):
-            st.write(questao.get("enunciado", ""))
-            st.text(questao.get("alternativas", ""))
-            if questao.get("flashcard"):
-                st.markdown(f'<div class="flashcard-mini">{formatar_flashcard_html(questao["flashcard"])}</div>', unsafe_allow_html=True)
-            if questao.get("revisao"):
-                st.markdown(questao["revisao"])
+mapa_p = {f"{p['identificacao']} ({p['id'][-4:]})": p for p in filtrados}
+paciente = mapa_p[st.selectbox("Paciente", list(mapa_p.keys()))]
 
-elif menu == "Minhas Referências (PDF/Links)":
-    st.header("Base de Referências")
-    pdfs = st.file_uploader("Upload de PDFs", type=["pdf"], accept_multiple_files=True)
-    links = st.text_area("Links científicos de referência")
-    if st.button("Salvar Referências na Nuvem", type="primary"):
-        acum = dados.get("referencias_texto", "")
-        for pdf in pdfs or []:
-            txt, total = extrair_texto_pdf(pdf, max_paginas=250, max_chars=120000)
-            acum += f"\n--- FONTE PDF: {pdf.name} ({total} pág.) ---\n{txt}\n"
-        if links.strip():
-            acum += f"\n--- LINKS DE REFERÊNCIA ---\n{links.strip()}\n"
-        dados["referencias_texto"] = acum
-        if salvar_dados(dados):
-            st.success("Referências salvas no Supabase.")
+tab_exames, tab_curvas, tab_presc, tab_resumo = st.tabs([
+    "1. Exames laboratoriais",
+    "2. Curvas evolutivas",
+    "3. Prescrição & análise",
+    "4. Resumo do caso",
+])
 
-elif menu == "Importar do Google Docs":
-    st.header("Importar Caso do Google Docs")
-    texto_docs = st.text_area("Cole o texto:", height=220)
-    if st.button("Organizar e Salvar Paciente") and texto_docs.strip():
-        resp = gerar_resposta_gemini(f'Retorne JSON com "identificacao", "admissao", "evolucoes", "exames", "prescricao", "procedimentos":\n{texto_docs}')
-        if resp:
-            try:
-                est = json.loads(resp.replace("```json", "").replace("```", "").strip())
-                dados["pacientes"].append({
-                    "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
-                    "ano": ano, "rodizio": rodizio, "subrodizio": subrodizio,
-                    "identificacao": extrair_identificacao_limpa(est.get("identificacao", "Paciente Importado")),
-                    "admissao": formatar_campo_clinico(est.get("admissao", "")),
-                    "evolucao_livre": formatar_campo_clinico(est.get("evolucoes", "")),
-                    "exames_laboratoriais": formatar_campo_clinico(est.get("exames", "")),
-                    "presc_itens_continuos": [normalizar_texto_prescricao(x) for x in _texto_para_linhas_itens(formatar_campo_clinico(est.get("prescricao", "")))],
-                    "procedimentos": formatar_campo_clinico(est.get("procedimentos", "")),
-                })
-                if salvar_dados(dados):
-                    st.success("Caso importado e salvo.")
-            except Exception as e:
-                st.error(f"Erro: {e}")
+# --- 1. EXAMES LABORATORIAIS ---
+with tab_exames:
+    col_pdf, col_nova_cat = st.columns([2, 1])
+    with col_pdf:
+        pdf_lab = st.file_uploader("Importar exames de PDF", type=["pdf"], key=f"pdf_{paciente['id']}")
+        if pdf_lab is not None and st.button("Processar PDF (texto/OCR)", key=f"btn_pdf_{paciente['id']}"):
+            with st.spinner("Extraindo coletas e resultados..."):
+                st.session_state[f"draft_pdf_{paciente['id']}"] = extrair_exames_de_pdf(pdf_lab)
 
-else:
-    st.header(f"{ano} › {rodizio} › {subrodizio}")
-    pacientes_filtrados = [p for p in dados["pacientes"] if p["ano"] == ano and p["rodizio"] == rodizio and p["subrodizio"] == subrodizio]
-    with st.expander("Cadastrar novo paciente neste sub-rodízio"):
-        novo_nome = st.text_input("Identificação / Iniciais e Leito")
-        if st.button("Criar Ficha") and novo_nome.strip():
-            dados["pacientes"].append({
-                "id": str(datetime.utcnow().timestamp()).replace(".", "_"),
-                "ano": ano, "rodizio": rodizio, "subrodizio": subrodizio,
-                "identificacao": novo_nome.strip()
-            })
-            if salvar_dados(dados):
+        draft = st.session_state.get(f"draft_pdf_{paciente['id']}")
+        if draft:
+            st.markdown("**Conferência antes de salvar (edite se necessário):**")
+            df_draft = pd.DataFrame(draft)
+            df_edit = st.data_editor(df_draft, num_rows="dynamic", use_container_width=True, key=f"ed_pdf_{paciente['id']}")
+            if st.button("Confirmar e salvar exames do PDF", key=f"save_pdf_{paciente['id']}"):
+                inseridos = adicionar_exames_dedup(paciente, df_edit.to_dict(orient="records"))
+                salvar_dados(dados)
+                st.session_state.pop(f"draft_pdf_{paciente['id']}", None)
+                st.success(f"{inseridos} novo(s) exame(s) salvo(s) sem duplicatas.")
                 st.rerun()
-    st.session_state.setdefault("paciente_selecionado_id", None)
-    paciente_sel = next((p for p in pacientes_filtrados if p["id"] == st.session_state["paciente_selecionado_id"]), None)
-    if paciente_sel:
-        if st.button("← Voltar para Meus Pacientes"):
-            st.session_state["paciente_selecionado_id"] = None
+
+    with col_nova_cat:
+        with st.popover("+ Novo parâmetro / categoria"):
+            cat_alvo = st.selectbox("Categoria", list(CATEGORIAS_EXAMES_LAB.keys()))
+            param_novo = st.text_input("Nome do parâmetro")
+            unid_novo = st.text_input("Unidade", value="")
+            rmin_novo = st.number_input("Ref. mín (opcional)", value=0.0, format="%.2f")
+            rmax_novo = st.number_input("Ref. máx (opcional)", value=0.0, format="%.2f")
+            if st.button("Adicionar parâmetro") and param_novo.strip():
+                custom = paciente.setdefault("exames_custom_cat", {}).setdefault(cat_alvo, [])
+                custom.append([param_novo.strip(), unid_novo.strip(), rmin_novo or None, rmax_novo or None])
+                salvar_dados(dados)
+                st.rerun()
+
+    st.markdown("### Grupos de exames (grade panorâmica)")
+    categorias_lista = list(CATEGORIAS_EXAMES_LAB.keys())
+    regs = paciente.get("exames_registros", [])
+
+    for i in range(0, len(categorias_lista), 5):
+        cols = st.columns(5)
+        for j, cat in enumerate(categorias_lista[i:i + 5]):
+            qtd = sum(1 for r in regs if r.get("categoria") == cat)
+            alertas = sum(1 for r in regs if r.get("categoria") == cat and (not r.get("revisado", True) or r.get("alerta")))
+            with cols[j]:
+                badge = f"{qtd} reg." + (f" · {alertas} conferência" if alertas else "")
+                st.markdown(f'<div class="lab-card-badge"><strong>{html.escape(cat)}</strong><br><small>{badge}</small></div>', unsafe_allow_html=True)
+                if st.button("Abrir", key=f"open_{paciente['id']}_{cat}", use_container_width=True):
+                    st.session_state[f"cat_aberta_{paciente['id']}"] = cat
+
+    cat_aberta = st.session_state.get(f"cat_aberta_{paciente['id']}", "Hemograma")
+    with st.expander(f"Lançamento — {cat_aberta}", expanded=True):
+        catalogo = catalogo_categoria(paciente, cat_aberta)
+        c1, c2, c3, c4 = st.columns([2, 1.5, 1.5, 1.5])
+        with c1:
+            nomes_cat = [x[0] for x in catalogo] or ["Parâmetro livre"]
+            param_sel = st.selectbox("Parâmetro", nomes_cat, key=f"param_{paciente['id']}_{cat_aberta}")
+        meta = next((x for x in catalogo if x[0] == param_sel), (param_sel, "", None, None))
+        with c2:
+            amostra_sel = st.selectbox("Amostra", ["", "arterial", "venosa"], key=f"am_{paciente['id']}_{cat_aberta}") if cat_aberta == "Gasometria" else ""
+        with c3:
+            dt_str = st.text_input("Data/hora coleta", value=datetime.now().strftime("%d/%m/%Y %H:%M"), key=f"dt_{paciente['id']}_{cat_aberta}")
+        with c4:
+            val_num = st.number_input(f"Valor ({meta[1]})", value=0.0, format="%.4f", key=f"val_{paciente['id']}_{cat_aberta}")
+
+        if st.button("Registrar coleta", key=f"add_lab_{paciente['id']}_{cat_aberta}"):
+            ins = adicionar_exames_dedup(paciente, [{
+                "categoria": cat_aberta,
+                "amostra": amostra_sel,
+                "parametro": param_sel,
+                "valor": val_num,
+                "unidade": meta[1],
+                "ref_min": meta[2],
+                "ref_max": meta[3],
+                "coletado_em": dt_str,
+                "revisado": True,
+            }])
+            salvar_dados(dados)
+            st.success("Salvo." if ins else "Registro duplicado ignorado.")
             st.rerun()
-        st.divider()
-        renderizar_prontuario_paciente(paciente_sel, dados)
+
+    if regs:
+        st.markdown("### Histórico cronológico")
+        df_hist = pd.DataFrame(regs)
+        cols_show = [c for c in ["coletado_em", "categoria", "amostra", "parametro", "valor", "unidade", "ref_min", "ref_max", "revisado", "alerta"] if c in df_hist.columns]
+        st.dataframe(df_hist[cols_show], use_container_width=True, hide_index=True)
+
+# --- 2. CURVAS EVOLUTIVAS ---
+with tab_curvas:
+    regs = paciente.get("exames_registros", [])
+    if not regs:
+        st.info("Cadastre ou importe exames com data de coleta para gerar curvas evolutivas.")
     else:
-        for pac in pacientes_filtrados:
-            with st.container(border=True):
-                c1, c2 = st.columns([4, 1.3])
-                c1.markdown(f"### {pac['identificacao']}")
-                if c2.button("Abrir prontuário →", key=f"abrir_{pac['id']}", use_container_width=True):
-                    st.session_state["paciente_selecionado_id"] = pac["id"]
-                    st.rerun()
+        df = pd.DataFrame(regs)
+        df["_dt"] = df["coletado_em"].apply(parse_dt)
+        df = df.dropna(subset=["_dt", "valor"]).sort_values("_dt")
+
+        opcoes_param = sorted(df["parametro"].unique().tolist())
+        selecionados = st.multiselect("Parâmetros na curva", opcoes_param, default=opcoes_param[:4])
+        modo_escala = st.radio("Escala do gráfico", ["Subplots independentes (recomendado)", "Normalizado (% da média)"], horizontal=True)
+
+        if selecionados:
+            fig = make_subplots(
+                rows=len(selecionados),
+                cols=1,
+                shared_xaxes=True,
+                subplot_titles=selecionados,
+                vertical_spacing=0.07,
+            ) if modo_escala.startswith("Subplots") else go.Figure()
+
+            kpi_cols = st.columns(min(4, len(selecionados)))
+            for idx, param in enumerate(selecionados):
+                sub = df[df["parametro"] == param].sort_values("_dt")
+                tendencia, nota = classificar_tendencia(param, sub)
+                ultimo = sub.iloc[-1]
+                rmin, rmax = ultimo.get("ref_min"), ultimo.get("ref_max")
+                fora_ref = (pd.notna(rmin) and ultimo["valor"] < float(rmin)) or (pd.notna(rmax) and ultimo["valor"] > float(rmax))
+
+                with kpi_cols[idx % len(kpi_cols)]:
+                    st.metric(
+                        label=f"{param}{' ⚠' if fora_ref else ''}",
+                        value=f"{ultimo['valor']} {ultimo.get('unidade', '')}".strip(),
+                        delta=tendencia,
+                    )
+                    st.caption(nota)
+
+                y_vals = sub["valor"]
+                if not modo_escala.startswith("Subplots"):
+                    media_p = y_vals.mean() or 1.0
+                    y_vals = (y_vals / media_p) * 100.0
+
+                trace = go.Scatter(
+                    x=sub["_dt"],
+                    y=y_vals,
+                    mode="lines+markers",
+                    name=param,
+                    hovertemplate="%{x|%d/%m %H:%M}<br>Valor: %{customdata}<extra>" + html.escape(param) + "</extra>",
+                    customdata=[f"{v} {u}" for v, u in zip(sub["valor"], sub.get("unidade", ""))],
+                )
+                if modo_escala.startswith("Subplots"):
+                    fig.add_trace(trace, row=idx + 1, col=1)
+                    if pd.notna(rmin) and pd.notna(rmax):
+                        fig.add_hrect(y0=float(rmin), y1=float(rmax), fillcolor="rgba(87,130,90,0.12)", line_width=0, row=idx + 1, col=1)
+                else:
+                    fig.add_trace(trace)
+
+            fig.update_layout(height=max(320, 220 * len(selecionados)) if modo_escala.startswith("Subplots") else 420, template="plotly_white")
+            st.plotly_chart(fig, use_container_width=True)
+
+# --- 3. PRESCRIÇÃO & ANÁLISE ---
+with tab_presc:
+    col_t1, col_t2 = st.columns([3, 1])
+    with col_t2:
+        label_btn = "Expandir prescrição" if paciente.get("prescricao_recolhida") else "Minimizar prescrição"
+        if st.button(label_btn, use_container_width=True):
+            paciente["prescricao_recolhida"] = not paciente.get("prescricao_recolhida", False)
+            salvar_dados(dados)
+            st.rerun()
+
+    if paciente.get("prescricao_recolhida"):
+        total_itens = sum(len(paciente.get(k, [])) for k, _ in CATEGORIAS_PRESCRICAO_PADRAO)
+        st.markdown(f'<div class="presc-box"><strong>Prescrição consolidada recolhida</strong> — {total_itens} item(ns) em {len(CATEGORIAS_PRESCRICAO_PADRAO)} categorias.</div>', unsafe_allow_html=True)
+    else:
+        with st.container(border=True):
+            for chave, titulo in CATEGORIAS_PRESCRICAO_PADRAO:
+                txt = st.text_area(titulo, value="\n".join(paciente.get(chave, [])), height=72, key=f"pr_{paciente['id']}_{chave}")
+                paciente[chave] = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            if st.button("Salvar prescrição"):
+                salvar_dados(dados)
+                st.success("Prescrição salva.")
+
+    if st.button("Gerar análise clínica e farmacológica integrada", type="primary"):
+        with st.spinner("Analisando prescrição e cruzando com exames..."):
+            if gerar_analise_prescricao_completa(paciente, dados):
+                salvar_dados(dados)
+                st.rerun()
+
+    t_int, t_far, t_rev = st.tabs(["Nível 1 — Integrada (blocos)", "Nível 2 — Farmacológica individual", "Revisão crítica"])
+    with t_int:
+        st.markdown(paciente.get("analise_prescricao_integrada") or "*Nenhuma análise gerada ainda.*")
+    with t_far:
+        st.markdown(paciente.get("analise_prescricao_farmaco") or "*Nenhuma análise gerada ainda.*")
+    with t_rev:
+        st.markdown(paciente.get("revisao_critica_prescricao") or "*Nenhuma revisão gerada ainda.*")
+
+# --- 4. RESUMO DO CASO ---
+with tab_resumo:
+    paciente["admissao"] = st.text_area("Admissão / Anamnese", value=paciente.get("admissao", ""), height=140)
+    paciente["evolucao_livre"] = st.text_area("Evoluções", value=paciente.get("evolucao_livre", ""), height=120)
+    if st.button("Atualizar resumo do caso"):
+        if gerar_resumo_caso(paciente, dados):
+            salvar_dados(dados)
+            st.rerun()
+    if paciente.get("sintese_caso"):
+        st.subheader("Síntese")
+        st.markdown(paciente["sintese_caso"])
+    if paciente.get("interpretacao_caso"):
+        st.subheader("Interpretação & pendências")
+        st.markdown(paciente["interpretacao_caso"])
