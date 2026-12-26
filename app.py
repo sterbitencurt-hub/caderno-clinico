@@ -1410,41 +1410,42 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
         desempenho = reg.get("desempenho_revisoes", {})
         if datas:
             with st.expander("Registrar questões desta revisão"):
-                with st.form(f"desempenho_{chave}"):
-                    novos_desempenhos = dict(desempenho) if isinstance(desempenho, dict) else {}
-                    for n, (data_rev, feita) in enumerate(datas, 1):
-                        anterior = novos_desempenhos.get(str(n), {})
-                        status_txt = " ✓" if feita else " (prevista)"
-                        st.markdown(f"**R{n} · {data_rev:%d/%m/%Y}{status_txt}**")
-                        dcol, qcol, ecol, pcol = st.columns([1.2, 1, 1, 1.2])
-                        data_salva = _parse_iso_date(anterior.get("data")) or data_rev
-                        data_q = dcol.date_input(
-                            "Dia que fiz", value=data_salva, format="DD/MM/YYYY",
-                            key=f"data_q_{chave}_{n}"
-                        )
-                        acertos_q = qcol.number_input(
-                            "Acertos", min_value=0, step=1,
-                            value=int(anterior.get("acertos", 0) or 0),
-                            key=f"acertos_{chave}_{n}"
-                        )
-                        erros_q = ecol.number_input(
-                            "Erros", min_value=0, step=1,
-                            value=int(anterior.get("erros", max(int(anterior.get("questoes", 0) or 0) - int(anterior.get("acertos", 0) or 0), 0)) or 0),
-                            key=f"erros_{chave}_{n}"
-                        )
-                        total_q = int(acertos_q) + int(erros_q)
-                        percentual_q = (int(acertos_q) / total_q * 100) if total_q else 0
-                        pcol.caption(f"Total: {total_q} · Acertos: {percentual_q:.1f}%")
-                        if total_q > 0 or str(n) in novos_desempenhos:
-                            novos_desempenhos[str(n)] = {
-                                "data": data_q.isoformat(),
-                                "questoes": total_q, "acertos": int(acertos_q),
-                                "erros": int(erros_q), "percentual": round(percentual_q, 1)
-                            }
+                novos_desempenhos = dict(desempenho) if isinstance(desempenho, dict) else {}
+                opcoes_rev = list(range(1, len(datas) + 1))
+
+                def rotulo_rev(n):
+                    d_rev, feita = datas[n - 1]
+                    marca = " ✓" if feita else " (prevista)"
+                    return f"R{n} · {d_rev:%d/%m/%Y}{marca}"
+
+                n_sel = st.selectbox("Revisão", opcoes_rev, format_func=rotulo_rev, key=f"sel_rev_{chave}")
+                data_rev, _ = datas[n_sel - 1]
+                anterior = novos_desempenhos.get(str(n_sel), {})
+
+                with st.form(f"desempenho_{chave}_{n_sel}"):
+                    dcol, qcol, ecol, pcol = st.columns([1.2, 1, 1, 1.2])
+                    data_salva = _parse_iso_date(anterior.get("data")) or data_rev
+                    data_q = dcol.date_input("Dia que fiz", value=data_salva, format="DD/MM/YYYY")
+                    acertos_q = qcol.number_input("Acertos", min_value=0, step=1, value=int(anterior.get("acertos", 0) or 0))
+                    erros_q = ecol.number_input(
+                        "Erros", min_value=0, step=1,
+                        value=int(anterior.get("erros", max(int(anterior.get("questoes", 0) or 0) - int(anterior.get("acertos", 0) or 0), 0)) or 0),
+                    )
+                    total_q = int(acertos_q) + int(erros_q)
+                    percentual_q = (int(acertos_q) / total_q * 100) if total_q else 0
+                    pcol.caption(f"Total: {total_q} · Acertos: {percentual_q:.1f}%")
+
                     if st.form_submit_button("Salvar desempenho"):
+                        novos_desempenhos[str(n_sel)] = {
+                            "data": data_q.isoformat(),
+                            "questoes": total_q,
+                            "acertos": int(acertos_q),
+                            "erros": int(erros_q),
+                            "percentual": round(percentual_q, 1),
+                        }
                         reg["desempenho_revisoes"] = novos_desempenhos
                         salvar_dados(dados)
-                        st.success("Desempenho salvo e tabelas atualizadas.")
+                        st.success(f"Desempenho de R{n_sel} salvo.")
                         st.rerun()
 
         c1, c2, c3 = st.columns(3)
