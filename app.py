@@ -2806,6 +2806,58 @@ def arquivo_agenda(itens):
 
  
 
+def separar_assuntos_compostos(nome):
+
+    """Separa assuntos agrupados por barra, sem quebrar barras dentro de parênteses."""
+
+    texto = str(nome).strip()
+
+    partes, atual, profundidade = [], [], 0
+
+    i = 0
+
+    while i < len(texto):
+
+        caractere = texto[i]
+
+        if caractere == "(":
+
+            profundidade += 1
+
+        elif caractere == ")":
+
+            profundidade = max(0, profundidade - 1)
+
+        if caractere == "/" and profundidade == 0 and i > 0 and i + 1 < len(texto) \
+
+                and texto[i - 1].isspace() and texto[i + 1].isspace():
+
+            parte = "".join(atual).strip(" .")
+
+            if parte:
+
+                partes.append(parte)
+
+            atual = []
+
+        else:
+
+            atual.append(caractere)
+
+        i += 1
+
+    parte = "".join(atual).strip(" .")
+
+    if parte:
+
+        partes.append(parte)
+
+    return partes or [texto]
+
+ 
+
+ 
+
 def cartao_assunto(dados, chave, bloco, nome, aulas):
 
     reg = dados["cronograma"].get(chave, {})
@@ -2858,7 +2910,7 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
 
  
 
-        # Desempenho pode ser registrado para cada revisão já concluída.
+        # Registro manual apenas no cartão do assunto; as tabelas são consolidadas automaticamente.
 
         feitas = reg.get("revisoes", [])
 
@@ -2866,11 +2918,11 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
 
         if feitas:
 
-            with st.expander("Registrar questões e desempenho das revisões"):
+            with st.expander("Registrar questões desta revisão"):
 
                 with st.form(f"desempenho_{chave}"):
 
-                    novos_desempenhos = {}
+                    novos_desempenhos = dict(desempenho) if isinstance(desempenho, dict) else {}
 
                     for n, (data_rev, feita) in enumerate(datas, 1):
 
@@ -2878,25 +2930,15 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
 
                             continue
 
-                        anterior = desempenho.get(str(n), {}) if isinstance(desempenho, dict) else {}
+                        anterior = novos_desempenhos.get(str(n), {})
 
                         st.markdown(f"**R{n} · {data_rev:%d/%m/%Y}**")
 
-                        qcol, acol, ecol, pcol = st.columns([1, 1, 1, 1])
+                        qcol, ecol, pcol = st.columns([1, 1, 1])
 
-                        total_q = qcol.number_input(
+                        acertos_q = qcol.number_input(
 
-                            "Questões", min_value=0, step=1,
-
-                            value=int(anterior.get("questoes", 0) or 0),
-
-                            key=f"qtd_{chave}_{n}"
-
-                        )
-
-                        acertos_q = acol.number_input(
-
-                            "Acertos", min_value=0, max_value=100000, step=1,
+                            "Acertos", min_value=0, step=1,
 
                             value=int(anterior.get("acertos", 0) or 0),
 
@@ -2904,41 +2946,39 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
 
                         )
 
-                        erros_q = max(int(total_q) - int(acertos_q), 0)
+                        erros_q = ecol.number_input(
 
-                        percentual_q = (int(acertos_q) / int(total_q) * 100) if total_q else 0
+                            "Erros", min_value=0, step=1,
 
-                        ecol.caption(f"Erros: {erros_q}")
+                            value=int(anterior.get("erros", max(int(anterior.get("questoes", 0) or 0) - int(anterior.get("acertos", 0) or 0), 0)) or 0),
 
-                        pcol.caption(f"Acertos: {percentual_q:.1f}%")
+                            key=f"erros_{chave}_{n}"
+
+                        )
+
+                        total_q = int(acertos_q) + int(erros_q)
+
+                        percentual_q = (int(acertos_q) / total_q * 100) if total_q else 0
+
+                        pcol.caption(f"Total: {total_q} · Acertos: {percentual_q:.1f}%")
 
                         novos_desempenhos[str(n)] = {
 
-                            "questoes": int(total_q), "acertos": int(acertos_q),
+                            "questoes": total_q, "acertos": int(acertos_q),
 
-                            "erros": erros_q, "percentual": round(percentual_q, 1)
+                            "erros": int(erros_q), "percentual": round(percentual_q, 1)
 
                         }
 
                     if st.form_submit_button("Salvar desempenho"):
 
-                        invalidos = [n for n, item in novos_desempenhos.items()
+                        reg["desempenho_revisoes"] = novos_desempenhos
 
-                                     if item["acertos"] > item["questoes"]]
+                        salvar_dados(dados)
 
-                        if invalidos:
+                        st.success("Desempenho salvo e tabelas atualizadas.")
 
-                            st.error("O número de acertos não pode ser maior que o número de questões.")
-
-                        else:
-
-                            reg["desempenho_revisoes"] = novos_desempenhos
-
-                            salvar_dados(dados)
-
-                            st.success("Desempenho salvo.")
-
-                            st.rerun()
+                        st.rerun()
 
  
 
@@ -2980,7 +3020,19 @@ def tela_cronograma(dados):
 
     registros = dados["cronograma"]
 
-    todos = {f"{bloco}|{nome}": (area, bloco, nome, aulas) for area, l in CRONOGRAMA.items() for bloco, nome, aulas in l}
+    todos = {}
+
+    for area_nome, itens in CRONOGRAMA.items():
+
+        for bloco_nome, assunto_original, aulas_item in itens:
+
+            for assunto_individual in separar_assuntos_compostos(assunto_original):
+
+                chave_item = f"{bloco_nome}|{assunto_individual}"
+
+                # Se houver assuntos agrupados, cada um passa a ter acompanhamento próprio.
+
+                todos[chave_item] = (area_nome, bloco_nome, assunto_individual, aulas_item)
 
     vistos = sum(1 for k in todos if registros.get(k, {}).get("vi_em"))
 
@@ -3052,11 +3104,13 @@ def tela_cronograma(dados):
 
     </style>""", unsafe_allow_html=True)
 
+    itens_area = [(bloco, nome, aulas) for _, (a, bloco, nome, aulas) in todos.items() if a == area]
+
     with st.container(key="seletor_assuntos"):
 
         cols = st.columns(3)
 
-        for i, (bloco, nome, _) in enumerate(CRONOGRAMA[area]):
+        for i, (bloco, nome, _) in enumerate(itens_area):
 
             k = f"{bloco}|{nome}"
 
@@ -3078,25 +3132,103 @@ def tela_cronograma(dados):
 
     st.subheader(f"Tabela de {area}")
 
-    linhas = []
+    st.caption("Acompanhamento do conteúdo e das datas das revisões.")
 
-    for bloco, nome, _ in CRONOGRAMA[area]:
+ 
+
+    # Tabela principal: acompanhamento do estudo e das 20 revisões.
+
+    linhas_assuntos = []
+
+    for bloco, nome, _ in itens_area:
 
         reg = registros.get(f"{bloco}|{nome}", {})
 
         datas = datas_revisao(reg)
 
-        sem = dias_sem_ver(reg)
+        linha = {
 
-        linha = {"Assunto": f"{bloco} ·\n{nome}", "Vi e resumi": bool(reg.get("vi_em")), "Li o resumo": bool(reg.get("li_em")),
+            "Assunto": f"{bloco} · {nome}",
 
-                 "Achei": reg.get("dificuldade") or ""}
+            "Vi e resumi": bool(reg.get("vi_em")),
 
-        desempenho = reg.get("desempenho_revisoes", {})
+            "Li o resumo": bool(reg.get("li_em")),
+
+            "Dificuldade": reg.get("dificuldade") or "—",
+
+        }
 
         for n in range(1, TOTAL_REVISOES + 1):
 
-            item = desempenho.get(str(n), {}) if isinstance(desempenho, dict) else {}
+            linha[f"R{n}"] = (
+
+                f"{datas[n-1][0]:%d/%m/%y}{' ✓' if datas[n-1][1] else ''}"
+
+                if n <= len(datas) else ""
+
+            )
+
+        linhas_assuntos.append(linha)
+
+ 
+
+    config_assuntos = {
+
+        "Assunto": st.column_config.TextColumn("Assunto", width="large"),
+
+        "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
+
+        "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
+
+        "Dificuldade": st.column_config.TextColumn("Dificuldade", width="small"),
+
+    }
+
+    for n in range(1, TOTAL_REVISOES + 1):
+
+        config_assuntos[f"R{n}"] = st.column_config.TextColumn(f"R{n}", width="small")
+
+    st.dataframe(
+
+        pd.DataFrame(linhas_assuntos),
+
+        hide_index=True,
+
+        height="content",
+
+        width="stretch",
+
+        column_config=config_assuntos,
+
+    )
+
+ 
+
+    # Tabela independente: desempenho nas questões de cada revisão.
+
+    st.subheader("Desempenho nas questões")
+
+    st.caption("Os dados aparecem aqui depois de serem registrados no cartão de cada assunto.")
+
+    linhas_questoes = []
+
+    for bloco, nome, _ in itens_area:
+
+        reg = registros.get(f"{bloco}|{nome}", {})
+
+        desempenho = reg.get("desempenho_revisoes", {})
+
+        if not isinstance(desempenho, dict):
+
+            continue
+
+        for n in range(1, TOTAL_REVISOES + 1):
+
+            item = desempenho.get(str(n))
+
+            if not isinstance(item, dict):
+
+                continue
 
             total_q = int(item.get("questoes", 0) or 0)
 
@@ -3106,49 +3238,93 @@ def tela_cronograma(dados):
 
             percentual_q = (acertos_q / total_q * 100) if total_q else 0
 
-            linha[f"Quest. R{n}"] = total_q if total_q else ""
+            linhas_questoes.append({
 
-            linha[f"Ac. R{n}"] = acertos_q if total_q else ""
+                "Assunto": f"{bloco} · {nome}",
 
-            linha[f"Er. R{n}"] = erros_q if total_q else ""
+                "Revisão": f"R{n}",
 
-            linha[f"% R{n}"] = f"{percentual_q:.0f}%" if total_q else ""
+                "Questões": total_q,
 
-            linha[f"R{n}"] = f"{datas[n-1][0]:%d/%m/%y}{' ✓' if datas[n-1][1] else ''}" if n <= len(datas) else ""
+                "Acertos": acertos_q,
 
-        linha["Sem ver há"] = "" if sem is None else f"{sem} dia(s)"
+                "Erros": erros_q,
 
-        linhas.append(linha)
+                "Acertos (%)": f"{percentual_q:.1f}%" if total_q else "—",
+
+            })
 
  
 
-    config = {
+    total_questoes_area = sum(int(item.get("questoes", 0) or 0)
 
-        "Assunto": st.column_config.TextColumn("Assunto", width="medium"),
+                              for bloco, nome, _ in itens_area
 
-        "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
+                              for item in (registros.get(f"{bloco}|{nome}", {}).get("desempenho_revisoes", {}) or {}).values()
 
-        "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
+                              if isinstance(item, dict))
 
-        "Achei": st.column_config.TextColumn("Achei", width="small"),
+    total_acertos_area = sum(int(item.get("acertos", 0) or 0)
 
-        "Sem ver há": st.column_config.TextColumn("Sem ver há", width="small"),
+                             for bloco, nome, _ in itens_area
 
-    }
+                             for item in (registros.get(f"{bloco}|{nome}", {}).get("desempenho_revisoes", {}) or {}).values()
 
-    for n in range(1, TOTAL_REVISOES + 1):
+                             if isinstance(item, dict))
 
-        config[f"Quest. R{n}"] = st.column_config.NumberColumn(f"Quest. R{n}", width="small", format="%d")
+    total_erros_area = max(total_questoes_area - total_acertos_area, 0)
 
-        config[f"Ac. R{n}"] = st.column_config.NumberColumn(f"Ac. R{n}", width="small", format="%d")
+    pct_area = (total_acertos_area / total_questoes_area * 100) if total_questoes_area else 0
 
-        config[f"Er. R{n}"] = st.column_config.NumberColumn(f"Er. R{n}", width="small", format="%d")
+    m1, m2, m3, m4 = st.columns(4)
 
-        config[f"% R{n}"] = st.column_config.TextColumn(f"% R{n}", width="small")
+    m1.metric("Questões feitas", total_questoes_area)
 
-        config[f"R{n}"] = st.column_config.TextColumn(f"R{n}", width="small")
+    m2.metric("Acertos", total_acertos_area)
 
-    st.dataframe(pd.DataFrame(linhas), hide_index=True, height="content", width="stretch", column_config=config)
+    m3.metric("Erros", total_erros_area)
+
+    m4.metric("Taxa de acerto", f"{pct_area:.1f}%" if total_questoes_area else "—")
+
+ 
+
+    if linhas_questoes:
+
+        config_questoes = {
+
+            "Assunto": st.column_config.TextColumn("Assunto", width="large"),
+
+            "Revisão": st.column_config.TextColumn("Revisão", width="small"),
+
+            "Questões": st.column_config.NumberColumn("Questões", width="small", format="%d"),
+
+            "Acertos": st.column_config.NumberColumn("Acertos", width="small", format="%d"),
+
+            "Erros": st.column_config.NumberColumn("Erros", width="small", format="%d"),
+
+            "Acertos (%)": st.column_config.TextColumn("Acertos (%)", width="small"),
+
+        }
+
+        st.dataframe(
+
+            pd.DataFrame(linhas_questoes),
+
+            hide_index=True,
+
+            height="content",
+
+            width="stretch",
+
+            column_config=config_questoes,
+
+        )
+
+    else:
+
+        st.info("Nenhuma questão contabilizada ainda. Registre acertos e erros no cartão do assunto após resolver questões em outra plataforma; esta tabela será atualizada automaticamente.")
+
+ 
 
  
 
