@@ -1,34 +1,68 @@
 import html
 
+ 
+
 import json
+
+ 
 
 import re
 
+ 
+
 import time
+
+ 
 
 from datetime import date, datetime, timedelta
 
+ 
+
 from urllib.parse import urlencode
 
+ 
+
 from uuid import NAMESPACE_URL, uuid5
+
+ 
 
 from zoneinfo import ZoneInfo
 
  
 
+ 
+
+ 
+
 import altair as alt
+
+ 
 
 import pandas as pd
 
+ 
+
 import streamlit as st
+
+ 
 
 from google import genai
 
+ 
+
 from google.genai import types
+
+ 
 
 from pypdf import PdfReader
 
+ 
+
 from supabase import create_client
+
+ 
+
+ 
 
  
 
@@ -36,639 +70,1277 @@ st.set_page_config(page_title="Caderno Clínico", layout="wide")
 
  
 
+ 
+
+ 
+
 # Cronograma de videoaulas: área -> [bloco, assunto, aulas]
+
+ 
 
 CRONOGRAMA = {
 
+ 
+
     'Cardiologia': [
+
+ 
 
         ['CAR 1', 'Arritmias I (Taquiarritmias)', ['Videoaulas: CONDUTA DA FIBRILAÇÃO E FLUTTER ATRIAL', 'Videoaulas: CONDUTA TAQUI SUPRAVENTRICULAR', 'Videoaulas: CONDUTA TAQUI VENTRICULAR', 'Videoaulas: DIAGNÓSTICO DAS TAQUIARRITMIAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO AO ECG', 'Bônus: BLOQUEIOS DE RAMO', 'No Papo: Arritmias I (Taquiarritmias)', 'Resumo: Miniaula - Arritmias I (Taquiarritmias)']],
 
+ 
+
         ['CAR 1', 'Arritmias II (Bradiarritmias) / PCR', ['Videoaulas: BRADIARRITMIAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PCR', 'Bônus: MARCA-PASSO CONCEITOS BÁSICOS', 'Bônus: MARCA-PASSO FUNCIONAMENTO DO MARCA-PASSO DEFINITIVO', 'Bônus: SÍNCOPE', 'No Papo: Arritmias II (Bradiarritmias) / PCR', 'Resumo: Miniaula - Arritmias II (Bradiarritmias) / PCR']],
+
+ 
 
         ['CAR 2', 'Insuficiência Cardíaca', ['Videoaulas: AULA ESPECIAL CHOQUE - MONITORIZAÇÃO HEMODINÂMICA E PERFUSIONAL', 'Videoaulas: AULA ESPECIAL CHOQUE - TRATAMENTO', 'Videoaulas: AULA ESPECIAL INSUFICIÊNCIA CARDÍACA AGUDA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INSUFICIÊNCIA CARDÍACA - PARTE 1', 'Videoaulas: INSUFICIÊNCIA CARDÍACA - PARTE 2', 'Bônus: CARDIOMIOPATIA DE ESTRESSE (TAKOTSUBO)', 'Bônus: CARDIOMIOPATIA DILATADA', 'Bônus: CARDIOMIOPATIA HIPERTRÓFICA', 'Bônus: CARDIOMIOPATIA RESTRITIVA', 'Bônus: CHOQUE EM PEDIATRIA', 'Bônus: HIPERTENSÃO PULMONAR', 'No Papo: Insuficiência Cardíaca', 'Resumo: Miniaula - Insuficiência Cardíaca']],
 
+ 
+
         ['CAR 2', 'Hipertensão Arterial Sistêmica / Crise Hipertensiva', ['Videoaulas: CRISE HIPERTENSIVA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HIPERTENSÃO ARTERIAL SISTÊMICA', 'Videoaulas: HIPERTENSÃO SECUNDÁRIA', 'No Papo: Hipertensão Arterial Sistêmica / Crise Hipertensiva']],
+
+ 
 
         ['CAR 2', 'Valvopatias', ['Videoaulas: CONCEITOS INICIAIS', 'Videoaulas: ESTENOSE AÓRTICA', 'Videoaulas: ESTENOSE MITRAL', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INSUFICIÊNCIA AÓRTICA', 'Videoaulas: INSUFICIÊNCIA MITRAL', 'No Papo: Valvopatias', 'Resumo: Miniaula - Valvopatias']],
 
+ 
+
         ['CAR 3', 'Doença Arterial Coronariana IAM e Angina', ['Videoaulas: 5ª DEFINIÇÃO UNIVERSAL DO INFARTO DO MIOCÁRDIO ATUALIZAÇÕES 2026', 'Videoaulas: DOENÇA ARTERIAL CORONARIANA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SÍNDROMES CORONARIANAS AGUDAS', 'Bônus: COMPLICAÇÕES PÓS-IAM', 'Bônus: PERICARDIOPATIAS', 'No Papo: Doença Arterial Coronariana IAM e Angina', 'Resumo: Miniaula - Doença Arterial Coronariana IAM e Angina']],
 
+ 
+
     ],
+
+ 
 
     'Anatomia': [
 
+ 
+
         ['ANAT 1', 'Anatomia', ['Videoaulas: ANATOMIA DA ADRENAL', 'Videoaulas: ANATOMIA DA HIPÓFISE E HIPOTÁLAMO', 'Videoaulas: ANATOMIA DA TIREOIDE', 'Videoaulas: ANATOMIA DAS VIAS BILIARES', 'Videoaulas: ANATOMIA DO CORAÇÃO', 'Videoaulas: ANATOMIA DO CÓLON', 'Videoaulas: ANATOMIA DO DELGADO E APÊNDICE', 'Videoaulas: ANATOMIA DO ESTÔMAGO', 'Videoaulas: ANATOMIA DO ESÔFAGO', 'Videoaulas: ANATOMIA DO FÍGADO', 'Videoaulas: ANATOMIA DO PÂNCREAS', 'Videoaulas: ANATOMIA DO RETO E CANAL ANAL']],
 
+ 
+
     ],
+
+ 
 
     'Cirurgia': [
 
+ 
+
         ['CIR 1', 'Conteúdo Compartilhado', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ATUALIZAÇÃO ATLS - 11ª EDIÇÃO', 'Bônus: LESÃO DE EXTREMIDADE', 'Bônus: TRAUMA CERVICAL', 'Bônus: TRAUMA DE ABDOME - LESÕES ESPECÍFICAS', 'No Papo: No Papo - CIR 1']],
+
+ 
 
         ['CIR 1', 'Trauma I - Avaliação Inicial e Trauma de Tórax', ['Videoaulas: AVALIAÇÃO INICIAL I', 'Videoaulas: AVALIAÇÃO INICIAL II E TRAUMA DE TÓRAX', 'Resumo: Miniaula - Trauma I - Avaliação Inicial e Trauma de Tórax']],
 
+ 
+
         ['CIR 1', 'Trauma II - Trauma de Abdome / Pelve e TCE', ['Videoaulas: TRAUMA II - PELVE E TCE', 'Videoaulas: TRAUMA II - TRAUMA ABDOMINAL', 'Resumo: Miniaula - Trauma II - Trauma de Abdome / Pelve e TCE']],
+
+ 
 
         ['CIR 2', 'Urologia', ['Videoaulas: CÂNCER DE PRÓSTATA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HIPERPLASIA PROSTÁTICA', 'Videoaulas: UROLITÍASE', 'Bônus: CÂNCER DE BEXIGA', 'Bônus: CÂNCER DE RIM', 'Bônus: CÂNCER DO TESTÍCULO', 'Bônus: DISFUNÇÃO ERÉTIL', 'Bônus: HIPOGONADISMO MASCULINO E TESTOSTERONA', 'No Papo: Urologia', 'Resumo: Miniaula - Urologia']],
 
+ 
+
         ['CIR 2', 'Cicatrização de Feridas e Queimaduras', ['Videoaulas: AULA ESPECIAL REMIT', 'Videoaulas: CICATRIZAÇÃO DE FERIDAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: QUEIMADURAS', 'Bônus: NUTRIÇÃO PERIOPERATÓRIA', 'Bônus: ÚLCERAS DE PRESSÃO', 'No Papo: Queimadura e Cirurgia Plástica', 'Resumo: Miniaula - Cicatrização de Feridas e Queimaduras']],
+
+ 
 
         ['CIR 2', 'Cirurgia Pediátrica', ['Videoaulas: AFECÇÕES DA REGIÃO CERVICAL / PAREDE ABDOMINAL E GASTROENTEROLÓGICA I', 'Videoaulas: AFECÇÕES DA REGIÃO CERVICAL / PAREDE ABDOMINAL / GASTROENTEROLÓGICA II E GENITURINÁRIA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Cirurgia Pediátrica', 'Resumo: Miniaula - Cirurgia Pediátrica']],
 
+ 
+
         ['CIR 3', 'Preparo Pré-Operatório / Risco Cirúrgico e Complicações em Cirurgia', ['Videoaulas: AULA ESPECIAL ANESTESIOLOGIA', 'Videoaulas: COMPLICAÇÕES CIRÚRGICAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PRÉ-OPERATÓRIO', 'Bônus: FIOS DE SUTURA', 'Bônus: PROFILAXIA DE TEP E TVP', 'No Papo: Preparo Pré-operatório / Risco Cirúrgico e Complicações em Cirurgia', 'Resumo: Miniaula - Preparo Pré-operatório / Risco Cirúrgico e Complicações em Cirurgia']],
+
+ 
 
         ['CIR 3', 'Hérnias da Parede Abdominal', ['Videoaulas: AULA ESPECIAL HÉRNIAS - ABORDAGEM VIDEOLAPAROSCÓPICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HÉRNIAS DA VIRILHA INGUINAL E FEMORAL', 'Videoaulas: HÉRNIAS DE PAREDE ABDOMINAL', 'Videoaulas: OUTRAS HÉRNIAS', 'Bônus: HÉRNIA INCISIONAL', 'Bônus: HÉRNIAS NA INFÂNCIA', 'Bônus: OUTRAS HÉRNIAS', 'Bônus: TIPOS DE TELA', 'No Papo: Hérnias da Parede Abdominal', 'Resumo: Miniaula - Hérnias da Parede Abdominal']],
 
+ 
+
         ['CIR 4', 'Conteúdo Compartilhado', ['Videoaulas: AULA ESPECIAL CIRURGIA DE CABEÇA E PESCOÇO', 'Bônus: CISTO PILONIDAL', 'Bônus: CÂNCER DE CANAL ANAL', 'Bônus: TRATAMENTO CLÍNICO DA OBESIDADE']],
+
+ 
 
         ['CIR 4', 'Especialidade Cirúrgica - Parte I', ['Videoaulas: ESPECIALIDADES CIRÚRGICAS - VASCULAR ANEURISMAS', 'Videoaulas: ESPECIALIDADES CIRÚRGICAS - VASCULAR MEMBROS INFERIORES', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Especialidade Cirúrgica', 'Resumo: Miniaula - Especialidade Cirúrgica - Parte I']],
 
+ 
+
         ['CIR 4', 'Especialidade Cirúrgica - Parte II', ['Videoaulas: CIRURGIA BARIÁTRICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PROCTOLOGIA', 'Resumo: Miniaula - Especialidade Cirúrgica - Parte II']],
 
+ 
+
     ],
+
+ 
 
     'Dermatologia': [
 
+ 
+
         ['DER 1', 'Conteúdo Compartilhado', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ACNE VULGAR', 'Bônus: ANAFILAXIA', 'Bônus: ANGIOEDEMA HEREDITÁRIO', 'Bônus: HERPES ZÓSTER', 'Bônus: MPOX']],
+
+ 
 
         ['DER 1', 'Dermatologia I', ['Videoaulas: AULA ESPECIAL PIODERMITES', 'Videoaulas: HANSENÍASE', 'Videoaulas: OUTRAS DOENÇAS INFECTOPARASITÁRIAS', 'No Papo: Dermatologia', 'Resumo: Miniaula - DERMATOLOGIA I']],
 
+ 
+
         ['DER 1', 'Dermatologia II', ['Videoaulas: FARMACODERMIAS E ECZEMAS', 'Videoaulas: PSORÍASE / BULOSES E NEOPLASIAS', 'Resumo: Miniaula - DERMATOLOGIA II']],
 
+ 
+
     ],
+
+ 
 
     'Endocrinologia': [
 
+ 
+
         ['END 1', 'Tireoide', ['Videoaulas: AULA ESPECIAL HIPERPARATIREOIDISMO PRIMÁRIO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HIPERTIREOIDISMO', 'Videoaulas: HIPOTIREOIDISMO', 'Videoaulas: NÓDULO E CÂNCER DE TIREOIDE', 'Videoaulas: TIREOIDE - FISIOLOGIA', 'Bônus: HIPOTIREOIDISMO CONGÊNITO', 'No Papo: Tireoide', 'Resumo: Miniaula - Tireoide']],
+
+ 
 
         ['END 1', 'Doenças da Suprarrenal', ['Videoaulas: DOENÇAS DA SUPRARRENAL', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: HIPERALDOSTERONISMO PRIMÁRIO', 'Bônus: HIPOTÁLAMO E HIPÓFISE', 'Bônus: INCIDENTALOMA ADRENAL', 'No Papo: Doenças da Suprarrenal', 'Resumo: Miniaula - Doenças da Suprarrenal']],
 
+ 
+
         ['END 2', 'Diabetes Mellitus', ['Videoaulas: AULA ESPECIAL DISLIPIDEMIA', 'Videoaulas: DIABETES MELLITUS - PARTE 1', 'Videoaulas: DIABETES MELLITUS - PARTE 2', 'Videoaulas: DIABETES MELLITUS - PARTE 3', 'Videoaulas: DIRETRIZ SBD ATUALIZAÇÕES 2026', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: DOENÇA RENAL DO DIABETES E RETINOPATIA DIABÉTICA', 'Bônus: HIPOGLICEMIA', 'Bônus: NEUROPATIA DIABÉTICA E PÉ DIABÉTICO', 'No Papo: Diabetes Mellitus', 'Resumo: Miniaula - Diabetes Mellitus']],
 
+ 
+
     ],
+
+ 
 
     'Gastroenterologia': [
 
+ 
+
         ['GAS 1', 'Doenças do Esôfago', ['Videoaulas: DOENÇAS DO ESÔFAGO - PARTE 01', 'Videoaulas: DOENÇAS DO ESÔFAGO - PARTE 02', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ESOFAGITES', 'Bônus: PERFURAÇÃO ESOFÁGICA (SÍNDROME DE BOERHAAVE)', 'No Papo: Doenças do Esôfago', 'Resumo: Miniaula - Doenças do Esôfago']],
+
+ 
 
         ['GAS 1', 'Doenças do Estômago', ['Videoaulas: AULA ESPECIAL HEMORRAGIA DIGESTIVA ALTA', 'Videoaulas: CÂNCER GÁSTRICO', 'Videoaulas: DOENÇA ULCEROSA PÉPTICA - TRATAMENTO CIRÚRGICO', 'Videoaulas: DOENÇA ULCEROSA PÉPTICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: GIST', 'Bônus: HEMORRAGIA DIGESTIVA OBSCURA', 'Bônus: LINFOMA GÁSTRICO', 'Bônus: SÍNDROME DE ZOLLINGER-ELLISON', 'No Papo: Doenças do Estômago', 'Resumo: Miniaula - Doenças do Estômago']],
 
+ 
+
         ['GAS 2', 'Doenças Clínicas do Intestino', ['Videoaulas: DOENÇAS INFLAMATÓRIAS INTESTINAIS - CROHN E RCU', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SÍNDROMES DISABSORTIVAS / WHIPPLE E CELÍACA', 'Bônus: COLITE PSEUDOMEMBRANOSA', 'Bônus: SUPERCRESCIMENTO BACTERIANO NO INTESTINO DELGADO', 'Bônus: SÍNDROME DO INTESTINO IRRITÁVEL', 'No Papo: Doenças Clínicas do Intestino', 'Resumo: Miniaula - Doenças Clínicas do Intestino']],
+
+ 
 
         ['GAS 2', 'Doenças Cirúrgicas do Intestino I - Vascular e Obstrução', ['Videoaulas: DOENÇA VASCULAR INTESTINAL', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: OBSTRUÇÃO INTESTINAL', 'Bônus: INGESTÃO DE CORPO ESTRANHO', 'No Papo: Doenças Cirúrgicas do Intestino I - Vascular e Obstrução', 'Resumo: Miniaula - Doenças Cirúrgicas do Intestino I - Vascular e Obstrução']],
 
+ 
+
         ['GAS 2', 'Doenças Cirúrgicas do Intestino II - Diverticulose / Polipose / Câncer e Apendicite Aguda', ['Videoaulas: APENDICITE AGUDA', 'Videoaulas: AULA ESPECIAL HEMORRAGIA DIGESTIVA BAIXA', 'Videoaulas: CÂNCER COLORRETAL', 'Videoaulas: DIVERTICULITE AGUDA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PÓLIPOS E POLIPOSE', 'Bônus: SÍNDROME CARCINOIDE', 'Bônus: TUMORES DO APÊNDICE', 'No Papo: Doenças Cirúrgicas do Intestino II - Diverticulose / Polipose / Câncer e Apendicite Aguda', 'Resumo: Miniaula - Doenças Cirúrgicas do Intestino II - Diverticulose / Polipose / Câncer e Apendicite Aguda']],
+
+ 
 
         ['GAS 3', 'Conteúdo Compartilhado', ['Bônus: CISTOS DE VIA BILIAR', 'Bônus: COLANGITE ESCLEROSANTE PRIMÁRIA', 'Bônus: LESÃO IATROGÊNICA DA VIA BILIAR', 'Bônus: NEOPLASIAS CÍSTICAS DO PÂNCREAS', 'Bônus: NEOPLASIAS DAS VIAS BILIARES', 'Bônus: TUMORES HEPÁTICOS BENIGNOS', 'Bônus: TUMORES NEUROENDÓCRINOS DO PÂNCREAS']],
 
+ 
+
         ['GAS 3', 'Pancreatite Aguda e Crônica / Câncer de Pâncreas', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PANCREATITE CRÔNICA E CÂNCER DE PÂNCREAS', 'Videoaulas: PANCREATITIE AGUDA', 'No Papo: Pancreatite Aguda e Crônica / Câncer de Pâncreas', 'Resumo: Miniaula - Pancreatite Aguda e Crônica / Câncer de Pâncreas']],
+
+ 
 
         ['GAS 3', 'Doença das Vias Biliares', ['Videoaulas: COLANGITE AGUDA', 'Videoaulas: COLECISTITE AGUDA', 'Videoaulas: COLEDOCOLITÍASE', 'Videoaulas: COLELITÍASE', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Doença das Vias Biliares', 'Resumo: Miniaula - Doença das Vias Biliares']],
 
+ 
+
     ],
+
+ 
 
     'Ginecologia': [
 
+ 
+
         ['GIN 1', 'Ciclo Menstrual e Anticoncepção', ['Videoaulas: ANTICONCEPÇÃO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO E CICLO MENSTRUAL', 'Bônus: INCONGRUÊNCIA DE GÊNERO', 'Bônus: SÍNDROME PRÉ-MENSTRUAL (SPM) / SÍNDROME DISFÓRICA PRÉ-MENSTRUAL (SDPM)', 'No Papo: Ciclo Menstrual e Anticoncepção', 'Resumo: Miniaula - Ciclo Menstrual e Anticoncepção']],
+
+ 
 
         ['GIN 1', 'Amenorreia e Ovário Policístico', ['Videoaulas: AMENORREIA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SOP', 'No Papo: Amenorreia e Ovário Policístico', 'Resumo: Miniaula - Amenorreia e Ovário Policístico']],
 
+ 
+
         ['GIN 2', 'Sangramento Uterino Anormal / Endometriose e Infertilidade', ['Videoaulas: ADENOMIOSE', 'Videoaulas: AULA ESPECIAL INFERTILIDADE', 'Videoaulas: ENDOMETRIOSE', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO E INVESTIGAÇÃO INICIAL', 'Videoaulas: MIOMA', 'Videoaulas: PÓLIPO UTERINO', 'Bônus: DISMENORREIA E OS PÓLIPOS ENDOMETRIAIS', 'No Papo: Sangramento uterino anormal / endometriose e infertilidade', 'Resumo: Miniaula - Sangramento uterino anormal / endometriose e infertilidade']],
+
+ 
 
         ['GIN 3', 'Climatério / Distopia e Incontinência Urinária', ['Videoaulas: AULA ESPECIAL OSTEOPOROSE', 'Videoaulas: CLIMATÉRIO', 'Videoaulas: DISTOPIA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INCONTINÊNCIA URINÁRIA', 'Bônus: ANATOMIA EM GO - ESTRUTURAS PÉLVICAS', 'Bônus: ANATOMIA EM GO - PELVE ÓSSEA / ASSOALHO E PERÍNEO', 'Bônus: FÍSTULAS GENITAIS E SÍNDROME DA BEXIGA DOLOROSA', 'No Papo: Climatério / Distopia e Incontinência Urinária', 'Resumo: Miniaula - Climatério / Distopia e Incontinência Urinária']],
 
+ 
+
         ['GIN 4', 'Doença das Mamas e Ovários', ['Videoaulas: AULA ESPECIAL TORÇÃO ANEXIAL', 'Videoaulas: DOENÇA DAS MAMAS - PARTE 1', 'Videoaulas: DOENÇA DOS OVÁRIOS - PARTE 2', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Doença das Mamas e Ovários', 'Resumo: Miniaula - Doença das Mamas e Ovários']],
+
+ 
 
         ['GIN 5', 'Lesões Precursoras / Câncer de Colo Uterino e Endométrio', ['Videoaulas: CÂNCER DE ENDOMÉTRIO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: NEOPLASIAS GINECOLÓGICAS / COLO E ENDOMÉTRIO', 'Bônus: CÂNCER DE VULVA', 'No Papo: Lesões Precursoras / Câncer de Colo Uterino e Endométrio', 'Resumo: Miniaula - Lesões Precursoras / Câncer de Colo Uterino e Endométrio']],
 
+ 
+
         ['GIN 6', 'IST', ['Videoaulas: CERVICITE E DIP', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO E VULVOVAGINITES', 'Videoaulas: VIOLÊNCIA SEXUAL', 'Videoaulas: ÚLCERAS GENITAIS', 'Bônus: SÍNDROME DAS VERRUGAS GENITAIS', 'No Papo: IST', 'Resumo: Miniaula - IST']],
 
+ 
+
     ],
+
+ 
 
     'Hematologia': [
 
+ 
+
         ['HEM 1', 'Anemias I - Introdução / Ferropriva / Doença Crônica / Megaloblástica', ['Videoaulas: ANEMIA DE DOENÇA CRÔNICA', 'Videoaulas: ANEMIA FERROPRIVA', 'Videoaulas: ANEMIA MEGALOBLÁSTICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO ÀS ANEMIAS', 'Bônus: ANEMIA APLÁSICA', 'Bônus: MIELODISPLASIA', 'No Papo: Anemias I - Introdução / Ferropriva / Doença Crônica / Megaloblástica', 'Resumo: Miniaula - Anemias I - Introdução / Ferropriva / Doença Crônica / Megaloblástica']],
+
+ 
 
         ['HEM 1', 'Anemia II - Introdução às Anemias Hemolíticas Anemia Falciforme', ['Videoaulas: ANEMIAS HEMOLÍTICAS PARTE I', 'Videoaulas: ANEMIAS HEMOLÍTICAS PARTE II', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: HEMOGLOBINÚRIA PAROXÍSTICA NOTURNA', 'Bônus: PORFIRIA', 'Bônus: TALASSEMIAS', 'No Papo: Anemias II - Introdução às Anemias Hemolíticas Anemia Falciforme e outras Hemoglobinopatias', 'Resumo: Miniaula - Anemia II - Introdução às Anemias Hemolíticas Anemia Falciforme']],
 
+ 
+
         ['HEM 2', 'Leucemias Agudas e Crônicas', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO ÀS LEUCEMIAS', 'Videoaulas: LEUCEMIA CRÔNICA', 'Videoaulas: LEUCEMIA LINFOIDE AGUDA', 'Videoaulas: LEUCEMIA LINFOIDE CRÔNICA', 'Videoaulas: LEUCEMIA MIELOIDE AGUDA', 'Videoaulas: LEUCEMIA MIELOIDE CRÔNICA', 'Videoaulas: LEUCEMIAS AGUDAS', 'Bônus: DOENÇAS MIELOPROLIFERATIVAS', 'Bônus: ESPLENOMEGALIA', 'No Papo: Leucemias Agudas e Crônicas', 'Resumo: Miniaula - Leucemias Agudas e Crônicas']],
+
+ 
 
         ['HEM 2', 'Linfomas e Mieloma Múltiplo', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026 (2)', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: LINFOMAS', 'Videoaulas: MIELOMA MÚLTIPLO', 'No Papo: Linfomas e Mieloma Múltiplo', 'Resumo: Miniaula - Linfomas e Mieloma Múltiplo']],
 
+ 
+
         ['HEM 2', 'Distúrbios da Hemostasia', ['Videoaulas: AULA ESPECIAL HEMOFILIAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HEMOSTASIA PRIMÁRIA', 'Videoaulas: HEMOSTASIA SECUNDÁRIA', 'Bônus: HEMOTRANSFUSÃO', 'Bônus: TROMBOELASTOGRAMA', 'Bônus: TROMBOFILIAS', 'No Papo: Distúrbios da Hemostasia', 'Resumo: Miniaula - Distúrbios da Hemostasia']],
 
+ 
+
     ],
+
+ 
 
     'Hepatologia': [
 
+ 
+
         ['HEP 1', 'Introdução à Hepatologia / Hepatites Virais', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HEPATITE A e E', 'Videoaulas: HEPATITE B AGUDA', 'Videoaulas: HEPATITE B CRÔNICA', 'Videoaulas: HEPATITE C CRÔNICA', 'Videoaulas: INTRODUÇÃO À HEPATOLOGIA', 'Bônus: INSUFICIÊNCIA HEPÁTICA AGUDA', 'No Papo: Introdução à Hepatologia / Hepatites Virais', 'Resumo: Miniaula - Introdução à Hepatologia / Hepatites Virais']],
+
+ 
 
         ['HEP 2', 'Cirrose e suas Causas', ['Videoaulas: CIRROSE HEPÁTICA', 'Videoaulas: DOENÇA HEPÁTICA RELACIONADA AO ÁLCOOL', 'Videoaulas: ESTEATOSE HEPÁTICA METABÓLICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HEPATOPATIAS AUTOIMUNES', 'Videoaulas: HEPATOPATIAS HEREDITÁRIAS', 'No Papo: Cirrose e suas Causas', 'Resumo: Miniaula - Cirrose e suas Causas']],
 
+ 
+
         ['HEP 2', 'Cirrose e suas Complicações / Hipertensão Porta (Tratamento Clínico e Cirúrgico) / Ascite', ['Videoaulas: CIRROSE E SUAS COMPLICAÇÕES - PARTE 1', 'Videoaulas: CIRROSE E SUAS COMPLICAÇÕES - PARTE 2', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: TRANSPLANTE HEPÁTICO', 'Bônus: TUMORES HEPÁTICOS MALIGNOS', 'No Papo: Cirrose e suas Complicações / Hipertensão Porta (Tratamento Clínico e Cirúrgico) / Ascite', 'Resumo: Miniaula - Cirrose e suas Complicações / Hipertensão Porta (Tratamento Clínico e Cirúrgico) / Ascite']],
 
+ 
+
     ],
+
+ 
 
     'Antibioticoterapia': [
 
+ 
+
         ['ATB 1', 'Antibioticoterapia', ['Videoaulas: AMINOGLICOSIDEOS E URINÁRIOS', 'Videoaulas: BETA-LACTÂMICOS - PARTE I PENICILINAS', 'Videoaulas: BETA-LACTÂMICOS - PARTE II CEFALOSPORINAS', 'Videoaulas: BETA-LACTÂMICOS - PARTE III CARBAPENÊMICOS E MONOBACTÂMICOS', 'Videoaulas: GLICOPEPTÍDEOS E LIPOPEPTÍDEOS', 'Videoaulas: INTRODUÇÃO À ANTIBIOTICOTERAPIA', 'Videoaulas: OXAZOLIDINONAS E LINCOSAMIDAS', 'Videoaulas: POLIMIXINAS', 'Videoaulas: QUINOLONAS E MACROLÍDEOS', 'Videoaulas: TETRACICLINAS / SULFAS E FECHAMENTO']],
 
+ 
+
     ],
+
+ 
 
     'Infectologia': [
 
+ 
+
         ['INF 1', 'AIDS', ['Videoaulas: CONCEITOS INICIAIS E HISTÓRIA NATURAL', 'Videoaulas: DIAGNÓSTICO E TRATAMENTO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PNEUMOAIDS E NEUROAIDS', 'Videoaulas: PROFILAXIAS', 'Bônus: CITOMEGALOVÍRUS', 'Bônus: GASTROAIDS', 'Bônus: HIV NA INFÂNCIA', 'Bônus: HTLV', 'No Papo: AIDS', 'Resumo: Miniaula - AIDS']],
+
+ 
 
         ['INF 2', 'Parasitoses Intestinais', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PARASITOSE INTESTINAL - PARTE 1', 'Videoaulas: PARASITOSE INTESTINAL - PARTE 2', 'Bônus: ACIDENTE POR ANIMAIS PEÇONHENTOS', 'Bônus: TOXOPLASMOSE', 'No Papo: Parasitoses Intestinais', 'Resumo: Miniaula - Parasitoses Intestinais']],
 
+ 
+
         ['INF 2', 'Endocardite Infecciosa Meningite', ['Videoaulas: AULA ESPECIAL ITU', 'Videoaulas: AULA ESPECIAL SEPSE E CHOQUE SÉPTICO', 'Videoaulas: ENDOCARDITE INFECCIOSA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: MENINGITE', 'Bônus: ABSCESSO CEREBRAL', 'Bônus: INFECÇÃO RELACIONADA A CATETER', 'Bônus: MENINGOENCEFALITE HERPÉTICA', 'No Papo: Endocardite Infecciosa Meningite', 'Resumo: Miniaula - Endocardite Infecciosa Meningite']],
+
+ 
 
         ['INF 3', 'Síndromes Febris', ['Videoaulas: AULA ESPECIAL LEISHMANIOSE VISCERAL (CALAZAR)', 'Videoaulas: DENGUE / CHIKUNGUNYA E ZIKA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: FEBRE AMARELA E LEPTOSPIROSE', 'Bônus: COVID-19', 'Bônus: DOENÇA DE CHAGAS', 'Bônus: FEBRE DO OROPOUCHE', 'Bônus: FEBRE MACULOSA BRASILEIRA', 'Bônus: FEBRE TIFOIDE', 'Bônus: HANTAVIROSE', 'Bônus: MALÁRIA', 'No Papo: Síndromes Febris', 'Resumo: Miniaula - Síndromes Febris']],
 
+ 
+
     ],
+
+ 
 
     'Orientações': [
 
+ 
+
         ['INTRO 1', 'Orientações Iniciais no APP', ['Videoaulas: ORIENTAÇÕES INICIAIS']],
 
+ 
+
     ],
+
+ 
 
     'Preventiva': [
 
+ 
+
         ['PRE 1', 'Medidas de Saúde Coletiva', ['Videoaulas: BLOCO 1 - COEFICIENTES DE MORBIDADE / MORTALIDADE E LETALIDADE', 'Videoaulas: BLOCO 2 - ÍNDICES DE MORTALIDADE (MORTALIDADE PROPORCIONAL)', 'Videoaulas: BLOCO 3 - TRANSIÇÕES DEMOGRÁFICA E EPIDEMIOLÓGICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: INDICADORES DEMOGRÁFICOS / DALY E NEAR MISS', 'No Papo: Medidas de Saúde Coletiva', 'Resumo: Miniaula - Medidas de Saúde Coletiva']],
+
+ 
 
         ['PRE 2', 'Estudos Epidemiológicos', ['Videoaulas: ESTUDOS EPIDEMIOLÓGICOS - ANÁLISE', 'Videoaulas: ESTUDOS EPIDEMIOLÓGICOS - CLASSIFICAÇÃO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ESTUDOS DESCRITIVOS E METANÁLISE', 'Bônus: FASES DO ENSAIO CLÍNICO', 'Bônus: VARIÁVEIS E TESTES ESTATÍSTICOS', 'No Papo: Estudos Epidemiológicos', 'Resumo: Miniaula - Estudos Epidemiológicos']],
 
+ 
+
         ['PRE 2', 'Epidemiologia Clínica', ['Videoaulas: BLOCO 01 - ACURÁCIA / SENSIBILIDADE E ESPECIFICIDADE', 'Videoaulas: BLOCO 02 - VALORES PREDITIVOS', 'Videoaulas: EPIDEMIOLOGIA CLÍNICA - REVISÃO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: CURVA ROC E VARIAÇÕES NO PONTO DE CORTE', 'Bônus: MEDIDAS DE TENDÊNCIA CENTRAL E DE DISPERSÃO', 'Bônus: VEROSSIMILHANÇA E TESTES MÚLTIPLOS', 'No Papo: Epidemiologia Clínica', 'Resumo: Miniaula - Epidemiologia Clínica']],
+
+ 
 
         ['PRE 3', 'Vigilância da Saúde', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: NOTIFICAÇÃO COMPULSÓRIA ATUALIZAÇÃO 2026', 'Videoaulas: NOTIFICAÇÃO COMPULSÓRIA', 'Videoaulas: PREVENÇÃO DE DOENÇAS', 'Videoaulas: VIGILÂNCIA DA SAÚDE', 'Bônus: GLOSSÁRIO DE DOENÇAS INFECCIOSAS', 'Bônus: PROCESSO EPIDÊMICO', 'No Papo: Vigilância da Saúde', 'Resumo: Miniaula - Vigilância da Saúde']],
 
+ 
+
         ['PRE 3', 'Saúde do Trabalhador / Ética Médica', ['Videoaulas: DECLARAÇÃO DE ÓBITO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SAÚDE DO TRABALHADOR', 'Videoaulas: ÉTICA MÉDICA', 'Bônus: SAÚDE DO TRABALHADOR SATURNISMO / HIDRARGIRISMO / BENZENISMO E CROMO', 'No Papo: Saúde do Trabalhador / Ética Médica', 'Resumo: Miniaula - Saúde do Trabalhador / Ética Médica']],
+
+ 
 
         ['PRE 4', 'SUS I - Evolução Histórica / Legislação e Financiamento', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SUS - FINANCIAMENTO', 'Videoaulas: SUS - O QUE VEIO ANTES E SEUS PRINCÍPIOS', 'Videoaulas: SUS - O QUE VEIO DEPOIS', 'Bônus: DECRETO 7. 508', 'No Papo: SUS I - Evolução histórica e Legislação', 'Resumo: Miniaula - SUS I - Evolução histórica / legislação e financiamento']],
 
+ 
+
         ['PRE 4', 'SUS II - Atenção Básica', ['Videoaulas: ESTRATÉGIA DA SAÚDE DA FAMÍLIA E PRINCÍPIOS DA APS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INSTRUMENTOS E HUMANIZAÇÃO', 'Bônus: COFINANCIAMENTO FEDERAL DA APS', 'Bônus: INSTRUMENTOS DE AB (APGAR FAMILIAR / PRACTICE E FIRO)', 'Bônus: INSTRUMENTOS DE AB (CICLO DE VIDA FAMILIAR)', 'Bônus: INSTRUMENTOS DE AB (ESCALA DE COELHO SAVASSI)', 'Bônus: INSTRUMENTOS DE AB (TIPOS DE FAMÍLIA)', 'Bônus: MÉTODO SOAP', 'No Papo: SUS II - Atenção Básica', 'Resumo: Miniaula - SUS II - Atenção Básica']],
 
+ 
+
     ],
+
+ 
 
     'Nefrologia': [
 
+ 
+
         ['NEF 1', 'Glomerulopatias I (Nefrítica / Alterações Assintomáticas / GNRP)', ['Videoaulas: ALTERAÇÃO URINÁRIA ASSINTOMÁTICA', 'Videoaulas: GNRP E GOODPASTURE', 'Videoaulas: INTRODUÇÃO', 'Videoaulas: SÍNDROME NEFRÍTICA', 'Bônus: ALPORT', 'No Papo: Glomerulopatias I (Nefrítica / Alterações Assintomáticas / GNRP)', 'Resumo: Miniaula - Glomerulopatias I (Nefrítica / Alterações Assintomáticas / GNRP)']],
+
+ 
 
         ['NEF 1', 'Glomerulopatias II (Síndrome Nefrótica / Glomerulopatias nas Desordens Sistêmicas)', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: GLOMERULOPATIAS SECUNDÁRIAS', 'Videoaulas: SÍNDROME NEFRÓTICA DEFINIÇÃO', 'Videoaulas: SÍNDROME NEFRÓTICA ETIOLOGIA', 'Videoaulas: TROMBOSE GLOMERULAR (SHU)', 'No Papo: Glomerulopatias II (Síndrome Nefrótica / Glomerulopatias nas Desordens Sistêmicas)', 'Resumo: Miniaula - Glomerulopatias II (Síndrome Nefrótica / Glomerulopatias nas Desordens Sistêmicas)']],
 
+ 
+
         ['NEF 2', 'Distúrbio Hidroeletrolítico', ['Videoaulas: DISTÚRBIOS DO POTÁSSIO', 'Videoaulas: DISTÚRBIOS DO SÓDIO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HIPERCALEMIA', 'Videoaulas: HIPOCALEMIA', 'Videoaulas: HIPONATREMIA (HIPERNATREMIA NA ÁREA BÔNUS)', 'Bônus: HIPERNATREMIA', 'No Papo: Distúrbio Hidroeletrolítico', 'Resumo: Miniaula - Distúrbio Hidroeletrolítico']],
+
+ 
 
         ['NEF 2', 'Distúrbio Ácido-Básico', ['Videoaulas: ACIDOSE METABÓLICA', 'Videoaulas: ALCALOSE METABÓLICA', 'Videoaulas: DISTÚRBIO ÁCIDO-BÁSICO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ACIDOSE TUBULAR RENAL', 'Bônus: ATEROEMBOLISMO E INFARTO RENAL', 'Bônus: ESTENOSE DE ARTÉRIA RENAL', 'No Papo: Distúrbio Ácido-Básico', 'Resumo: Miniaula - Distúrbio Ácido-Básico']],
 
+ 
+
         ['NEF 3', 'Insuficiência Renal', ['Videoaulas: BLOCO 01 CONCEITOS INICIAIS E INJÚRIA RENAL AGUDA (IRA)', 'Videoaulas: BLOCO 02 DIFERENCIANDO IRA DE DOENÇA RENAL CRÔNICA (DRC) E DOENÇA RENAL CRÔNICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: NEFROTOXICIDADE POR CONTRASTE', 'Bônus: RABDOMIÓLISE', 'Bônus: TERAPIA DE SUBSTITUIÇÃO RENAL - HD E DP', 'Bônus: TERAPIA DE SUBSTITUIÇÃO RENAL - TRANSPLANTE', 'No Papo: Insuficiência Renal', 'Resumo: Miniaula - Insuficiência Renal']],
 
+ 
+
     ],
+
+ 
 
     'Neurologia': [
 
+ 
+
         ['NEU 1', 'Conteúdo Compartilhado', ['Bônus: ATAQUE ISQUÊMICO TRANSITÓRIO', 'Bônus: COMA', 'Bônus: HIPERTENSÃO INTRACRANIANA', 'Bônus: MORTE ENCEFÁLICA', 'Bônus: TROMBOSE VENOSA CEREBRAL', 'Bônus: TUMORES DO SNC', 'Bônus: VERTIGEM']],
+
+ 
 
         ['NEU 1', 'Neurologia I (Cefaleias / Epilepsias)', ['Videoaulas: CEFALEIAS', 'Videoaulas: EPILEPSIAS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Neurologia I (Cefaleias / Epilepsias)', 'Resumo: Miniaula - Neurologia I (Cefaleias / Epilepsias)']],
 
+ 
+
         ['NEU 1', 'Neurologia II (Síndromes Neurológicas e AVE)', ['Videoaulas: AVE HEMORRÁGICO', 'Videoaulas: AVE ISQUÊMICO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: NEUROANATOMIA', 'Videoaulas: SÍNDROMES NEUROLÓGICAS', 'No Papo: Neurologia II (Síndromes Neurológicas e AVE)', 'Resumo: Miniaula - Neurologia II (Síndromes Neurológicas e AVE)']],
+
+ 
 
         ['NEU 1', 'Neurologia III (Polineuropatias / Demência / Parkinson)', ['Videoaulas: DEMÊNCIAS', 'Videoaulas: DOENÇA DE PARKINSON', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: FRAQUEZA MUSCULAR', 'Bônus: CUIDADOS PALIATIVOS', 'Bônus: DISTROFIAS MUSCULARES', 'Bônus: DOENÇAS DA PLACA MOTORA', 'Bônus: HIPERTERMIA MALIGNA', 'Bônus: HÉRNIA DE DISCO', 'No Papo: Neurologia III (Polineuropatias / Demência / Parkinson)', 'Resumo: Miniaula - Neurologia III (Polineuropatias / Demência / Parkinson)']],
 
+ 
+
     ],
+
+ 
 
     'Obstetrícia': [
 
+ 
+
         ['OBS 1', 'Diagnóstico de Gravidez / Modificações do Organismo Materno e Pré-Natal', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO E DIAGNÓSTICO DE GRAVIDEZ', 'Videoaulas: MODIFICAÇÕES DO ORGANISMO MATERNO', 'Videoaulas: PRÉ-NATAL', 'Bônus: ACONSELHAMENTO GENÉTICO PRÉ-NATAL', 'No Papo: Diagnóstico de Gravidez / Modificações do Organismo Materno e Pré-natal', 'Resumo: Miniaula - Diagnóstico de Gravidez / Modificações do Organismo Materno e Pré-natal']],
+
+ 
 
         ['OBS 2', 'Assistência Clínica ao Parto e Parto Prematuro', ['Videoaulas: AMNIORREXE PREMATURA (BOLSA ROTA)', 'Videoaulas: ASSISTÊNCIA E FASES CLÍNICAS DO PARTO', 'Videoaulas: ESTÁTICA FETAL E TRAJETO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INDUÇÃO DE PARTO', 'Videoaulas: INTRODUÇÃO E TRABALHO DE PARTO PREMATURO', 'Videoaulas: PARTOGRAMA', 'Bônus: CESARIANA', 'Bônus: ESTUDO DO MOTOR', 'Bônus: MECANISMO DE PARTO', 'No Papo: Assistência Clínica ao Parto e Parto Prematuro', 'Resumo: Miniaula - Assistência Clínica ao Parto e Parto Prematuro']],
 
+ 
+
         ['OBS 3', 'Sangramentos na Gravidez Parte I', ['Videoaulas: DOENÇA TROFOBLÁSTICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: GRAVIDEZ ECTÓPICA', 'Videoaulas: INTRODUÇÃO E ABORTAMENTO', 'No Papo: Sangramentos na Gravidez PARTE I', 'Resumo: Miniaula - Sangramentos na Gravidez PARTE I']],
+
+ 
 
         ['OBS 3', 'Sangramentos na Gravidez Parte II e Doença Hemolítica Perinatal', ['Videoaulas: DOENÇA HEMOLÍTICA PERINATAL', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INTRODUÇÃO E DPP', 'Videoaulas: PLACENTA PRÉVIA E ACRETISMO', 'Videoaulas: ROTURA DE SEIO MARGINAL / ROTURA DE VASA PRÉVIA E UTERINA', 'No Papo: Sangramentos na Gravidez PARTE II e Doença Hemolítica Perinatal', 'Resumo: Miniaula - Sangramentos na Gravidez PARTE II e Doença Hemolítica Perinatal']],
 
+ 
+
         ['OBS 4', 'Distúrbios Hipertensivos da Gestação / Diabetes e Gemelaridade', ['Videoaulas: DIABETES GESTACIONAL', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: GESTAÇÃO GEMELAR', 'Videoaulas: HIPERTENSÃO ARTERIAL NA GESTAÇÃO', 'Bônus: CARDIOPATIA NA GESTAÇÃO E INFECÇÃO DO TRATO URINÁRIO', 'Bônus: DOENÇAS DA TIREOIDE E DOENÇAS REUMATOLÓGICAS', 'Bônus: DOENÇAS HEPÁTICAS', 'No Papo: Distúrbios Hipertensivos da Gestação / Diabetes e Gemelaridade', 'Resumo: Miniaula - Distúrbios Hipertensivos da Gestação / Diabetes e Gemelaridade']],
+
+ 
 
         ['OBS 5', 'Sofrimento Fetal / Avaliação da Vitalidade Fetal / Fórcipe e Puerpério', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: FÓRCIPE E VACUOEXTRATOR', 'Videoaulas: INTRODUÇÃO', 'Videoaulas: PUERPÉRIO', 'Videoaulas: SOFRIMENTO FETAL AGUDO', 'Videoaulas: SOFRIMENTO FETAL CRÔNICO', 'Bônus: TROMBOEMBOLISMO VENOSO E TRANSTORNOS DO HUMOR', 'No Papo: Sofrimento fetal / Avaliação da Vitalidade Fetal / Fórcipe e Puerpério', 'Resumo: Miniaula - Sofrimento fetal / Avaliação da Vitalidade Fetal / Fórcipe e Puerpério']],
 
+ 
+
     ],
+
+ 
 
     'Oftalmologia': [
 
+ 
+
         ['OFT 1', 'Oftalmologia', ['Videoaulas: ANATOMIA', 'Videoaulas: CATARATA', 'Videoaulas: CONJUTIVITE E DIAGNÓSTICOS DIFERENCIAIS', 'Videoaulas: GLAUCOMA', 'Videoaulas: RETINOBLASTOMA', 'Videoaulas: RETINOPATIAS']],
 
+ 
+
     ],
+
+ 
 
     'Ortopedia': [
 
+ 
+
         ['ORT 1', 'Conteúdo Compartilhado', ['Bônus: ORTOPEDIA - DOENÇAS PERIARTICULARES']],
+
+ 
 
         ['ORT 1', 'Ortopedia I', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: ORTOPEDIA CLÍNICA', 'Videoaulas: TRAUMATO-ORTOPEDIA E ORTOPEDIA CLÍNICA', 'No Papo: Ortopedia', 'Resumo: Miniaula - ORTOPEDIA I']],
 
+ 
+
         ['ORT 1', 'Ortopedia II', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: ORTOPEDIA PEDIÁTRICA DOENÇAS DO QUADRIL', 'Videoaulas: ORTOPEDIA PEDIÁTRICA MEMBROS INFERIORES', 'Videoaulas: ORTOPEDIA PEDIÁTRICA MEMBROS SUPERIORES', 'Resumo: Miniaula - ORTOPEDIA II']],
 
+ 
+
     ],
+
+ 
 
     'Pediatria': [
 
+ 
+
         ['PED 1', 'Neonatologia I', ['Videoaulas: AULA ESPECIAL TRIAGEM NEONATAL', 'Videoaulas: DISTÚRBIOS RESPIRATÓRIOS - PARTE 1', 'Videoaulas: DISTÚRBIOS RESPIRATÓRIOS - PARTE 2', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: REANIMAÇÃO NEONATAL ATUALIZAÇÕES 2026', 'Videoaulas: REANIMAÇÃO NEONATAL', 'Bônus: O EXAME FÍSICO NEONATAL', 'No Papo: Neonatologia I', 'Resumo: Miniaula - Neonatologia I']],
+
+ 
 
         ['PED 1', 'Neonatologia II', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: ICTERÍCIA NEONATAL', 'Videoaulas: OUTRAS INFECÇÕES CONGÊNITAS', 'Videoaulas: SÍFILIS CONGÊNITA', 'Bônus: ENTEROCOLITE NECROSANTE', 'Bônus: MISCELÂNEA', 'No Papo: Neonatologia II', 'Resumo: Miniaula - Neonatologia II']],
 
+ 
+
         ['PED 2', 'Aleitamento Materno', ['Videoaulas: ALEITAMENTO MATERNO - PARTE 1', 'Videoaulas: ALEITAMENTO MATERNO - PARTE 2', 'Videoaulas: ALEITAMENTO MATERNO - PARTE 3', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: ALIMENTAÇÃO COMPLEMENTAR', 'No Papo: Aleitamento Materno', 'Resumo: Miniaula - Aleitamento Materno']],
+
+ 
 
         ['PED 2', 'Crescimento e Desenvolvimento Normais. Puberdade Normal. Dever de Casa Puberdade Precoce', ['Videoaulas: AULA ESPECIAL DISTÚRBIOS PUBERAIS', 'Videoaulas: CRESCIMENTO', 'Videoaulas: DESENVOLVIMENTO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PUBERDADE', 'No Papo: Crescimento e Desenvolvimento Normais. Puberdade normal. Dever de casa puberdade precoce', 'Resumo: Miniaula - Crescimento e Desenvolvimento Normais. Puberdade normal. Dever de casa puberdade precoce']],
 
+ 
+
         ['PED 3', 'Distúrbios do Crescimento Desnutrição e Baixa Estatura', ['Videoaulas: AVALIAÇÃO NUTRICIONAL', 'Videoaulas: BAIXA ESTATURA', 'Videoaulas: DESNUTRIÇÃO GRAVE', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: OBESIDADE', 'Bônus: CARÊNCIA DE MICRONUTRIENTES', 'Bônus: SÍNDROMES GENÉTICAS', 'No Papo: Distúrbios do Crescimento Desnutrição e Baixa Estatura', 'Resumo: Miniaula - Distúrbios do Crescimento Desnutrição e Baixa Estatura']],
+
+ 
 
         ['PED 3', 'Imunização', ['Videoaulas: CALENDÁRIOS VACINAIS', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: IMUNIZAÇÕES', 'Videoaulas: VACINAS - PARTE 1', 'Videoaulas: VACINAS - PARTE 2', 'Bônus: PROFILAXIA PARA O TÉTANO ACIDENTAL', 'Bônus: PROFILAXIA PARA RAIVA', 'No Papo: Imunização', 'Resumo: Miniaula - Imunização']],
 
+ 
+
         ['PED 4', 'Diarreia Aguda e Desidratação na Infância', ['Videoaulas: DIARREIA AGUDA - PARTE 1', 'Videoaulas: DIARREIA AGUDA - PARTE 2', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Bônus: CONSTIPAÇÃO NA INFÂNCIA', 'Bônus: DIARREIA CRÔNICA', 'No Papo: Diarreia Aguda e Desidratação na Infância', 'Resumo: Miniaula - Diarreia Aguda e Desidratação na Infância']],
+
+ 
 
         ['PED 4', 'Infecções Respiratórias Agudas (Parte I)', ['Videoaulas: EPIGLOTITE AGUDA E LARINGOTRAQUEÍTE VIRAL AGUDA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: RESFRIADO E OTITE MÉDIA AGUDA', 'Videoaulas: SINUSITE BACTERIANA AGUDA E FARINGITES AGUDAS', 'Bônus: EPISTAXE', 'Bônus: OUTRAS SÍNDROMES RESPIRATÓRIAS', 'Bônus: RINITE ALÉRGICA', 'No Papo: Infecções Respiratórias Agudas (Parte I)', 'Resumo: Miniaula - Infecções Respiratórias Agudas (Parte I)']],
 
+ 
+
         ['PED 4', 'Infecções Respiratórias Agudas (Parte II)', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PNEUMONIA ATÍPICA E BRONQUIOLITE', 'Videoaulas: PNEUMONIA BACTERIANA', 'Bônus: FIBROSE CÍSTICA', 'No Papo: Infecções Respiratórias Agudas (Parte II)', 'Resumo: Miniaula - Infecções Respiratórias Agudas (Parte II)']],
+
+ 
 
         ['PED 5', 'Nefrologia Pediátrica', ['Videoaulas: AULA ESPECIAL CARDIOPATIAS CONGÊNITAS - PARTE 1', 'Videoaulas: AULA ESPECIAL CARDIOPATIAS CONGÊNITAS - PARTE 2', 'Videoaulas: AULA ESPECIAL CARDIOPATIAS CONGÊNITAS - PARTE 3', 'Videoaulas: AULA ESPECIAL PCR NA INFÂNCIA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: INFECÇÃO DO TRATO URINÁRIO', 'Videoaulas: OUTROS DISTÚRBIOS UROLÓGICOS', 'Bônus: HAS NA INFÂNCIA', 'No Papo: Nefrologia Pediátrica', 'Resumo: Miniaula - Nefrologia Pediátrica']],
 
+ 
+
         ['PED 5', 'Doenças Exantemáticas na Infância', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SARAMPO / RUBÉOLA / EXANTEMA SÚBITO e ERITEMA INFECCIOSO', 'Videoaulas: VARICELA / DOENÇA MÃO-PÉ-BOCA / ESCARLATINA E MONONUCLEOSE INFECCIOSA', 'Bônus: ERROS INATOS DA IMUNIDADE', 'Bônus: FEBRE SEM SINAIS DE LOCALIZAÇÃO', 'Bônus: PREVENÇÃO DE ACIDENTES E MAUS-TRATOS NA INFÂNCIA', 'Bônus: TUMORES ABDOMINAIS NA INFÂNCIA', 'No Papo: Doenças Exantemáticas na Infância', 'Resumo: Miniaula - Doenças Exantemáticas na Infância']],
 
+ 
+
     ],
+
+ 
 
     'Pneumologia': [
 
+ 
+
         ['PNE 1', 'Asma e DPOC', ['Videoaulas: DPOC', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: NOÇÕES DE ESPIROMETRIA E ASMA', 'Bônus: CAPNOGRAFIA', 'Bônus: INSUFICIÊNCIA RESPIRATÓRIA', 'Bônus: PROVAS DE FUNÇÃO PULMONAR', 'Bônus: SÍNDROME DO DESCONFORTO RESPIRATÓRIO AGUDO', 'Bônus: USG DE TÓRAX', 'Bônus: VENTILAÇÃO MECÂNICA', 'No Papo: Asma e DPOC', 'Resumo: Miniaula - Asma e DPOC']],
+
+ 
 
         ['PNE 1', 'Câncer de Pulmão / TEP', ['Videoaulas: AULA ESPECIAL NÓDULO PULMONAR SOLITÁRIO', 'Videoaulas: CÂNCER DE PULMÃO', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: TEP', 'Bônus: EMBOLIA GORDUROSA', 'Bônus: HEMOPTISE', 'Bônus: PNEUMOPATIAS INTERSTICIAIS DIFUSAS', 'Bônus: SARCOIDOSE', 'Bônus: TUMORES DO MEDIASTINO', 'No Papo: Câncer de pulmão', 'No Papo: TEP', 'Resumo: Miniaula - Câncer de Pulmão / TEP']],
 
+ 
+
         ['PNE 2', 'Conteúdo Compartilhado', ['Bônus: ASPERGILOSE', 'Bônus: DERRAME PLEURAL', 'Bônus: HISTOPLASMOSE', 'Bônus: INFLUENZA']],
+
+ 
 
         ['PNE 2', 'Tuberculose', ['Videoaulas: AULA ESPECIAL PARACOCCIDIOIDOMICOSE', 'Videoaulas: CONTROLE DA TUBERCULOSE', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: HISTÓRIA NATURAL', 'Videoaulas: TUBERCULOSE EXTRAPULMONAR', 'Videoaulas: TUBERCULOSE PULMONAR - CLÍNICA / DIAGNÓSTICO E TRATAMENTO', 'No Papo: Tuberculose', 'Resumo: Miniaula - Tuberculose']],
 
+ 
+
         ['PNE 2', 'Pneumonia e Complicações', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: PNEUMONIAS COMUNITÁRIAS', 'Videoaulas: PNEUMONIAS HOSPITALARES', 'No Papo: Pneumonia e Complicações', 'Resumo: Miniaula - Pneumonia e Complicações']],
 
+ 
+
     ],
+
+ 
 
     'Psiquiatria': [
 
+ 
+
         ['PSI 1', 'Conteúdo Compartilhado', ['Bônus: INTOXICAÇÕES EXÓGENAS', 'Bônus: SUICÍDIO', 'Bônus: TRANSTORNOS DE PERSONALIDADE', 'Bônus: TRANSTORNOS DO NEURODESENVOLVIMENTO']],
+
+ 
 
         ['PSI 1', 'Psiquiatria I', ['Videoaulas: DELIRIUM', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: TRANSTORNOS RELACIONADOS AO USO DE SUBSTÂNCIAS', 'No Papo: Psiquiatria', 'Resumo: Miniaula - PSIQUIATRIA I']],
 
+ 
+
         ['PSI 1', 'Psiquiatria II', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: TOC / TEPT E TRANSTORNOS ALIMENTARES', 'Videoaulas: TRANSTORNOS DE ANSIEDADE', 'Videoaulas: TRANSTORNOS DO HUMOR', 'Videoaulas: TRANSTORNOS PSICÓTICOS', 'Resumo: Miniaula - PSIQUIATRIA II']],
 
+ 
+
     ],
+
+ 
 
     'Reumatologia': [
 
+ 
+
         ['REU 1', 'Introdução à Reumatologia / Artrites (Artrite Reumatoide / Espondiloartropatias Soronegativas)', ['Videoaulas: ARTRITE IDIOPÁTICA JUVENIL', 'Videoaulas: ARTRITE PSORIÁSICA', 'Videoaulas: ARTRITE REATIVA', 'Videoaulas: ARTRITE REUMATOIDE', 'Videoaulas: ESPONDILITE ANQUILOSANTE', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'No Papo: Introdução à Reumatologia / Artrites (Artrite Reumatoide / Espondiloartropatias Soronegativas)', 'Resumo: Miniaula - Introdução à Reumatologia / Artrites (Artrite Reumatoide / Espondiloartropatias']],
+
+ 
 
         ['REU 1', 'Gota / Febre Reumática', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: FEBRE REUMÁTICA', 'Videoaulas: GOTA', 'Videoaulas: OSTEOARTRITE', 'Bônus: ARTRITE SÉPTICA', 'Bônus: FIBROMIALGIA', 'No Papo: Gota / Febre Reumática', 'Resumo: Miniaula - Gota / Febre Reumática']],
 
+ 
+
         ['REU 2', 'Colagenoses', ['Videoaulas: COLAGENOSE', 'Videoaulas: ESCLERODERMIA ESCLEROSE SISTÊMICA', 'Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: SÍNDROME DO AC ANTIFOSFOLIPÍDEO', 'Bônus: AMILOIDOSES', 'Bônus: DOENÇA MISTA DO TECIDO CONJUNTIVO', 'Bônus: MIOPATIAS INFLAMATÓRIAS IDIOPÁTICAS', 'Bônus: SÍNDROME DE SJÖGREN', 'No Papo: Colagenoses - Parte I', 'No Papo: Colagenoses - Parte II', 'Resumo: Miniaula - Colagenoses']],
+
+ 
 
         ['REU 2', 'Vasculites', ['Videoaulas: EXCLUSIVO PARA MEDMASTER ATUALIZAÇÕES DE 2026', 'Videoaulas: VASCULITES - PARTE 1', 'Videoaulas: VASCULITES - PARTE 2', 'No Papo: Vasculites', 'Resumo: Miniaula - Vasculites']],
 
+ 
+
     ],
 
+ 
+
 }
+
+ 
+
+ 
 
  
 
 MODELOS_GEMINI = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
 
+ 
+
 # Para texto, o modelo "lite" vem primeiro por ser o mais rápido
 
+ 
+
 MODELOS_RAPIDOS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
+
+ 
 
 BUCKET_FOTOS = "fotos-clinicas"
 
  
 
+ 
+
+ 
+
 CATEGORIAS_EXAMES_LAB = {
+
+ 
 
     "Hemograma": [
 
+ 
+
         ("Hemácias", "10⁶/µL", 4.1, 5.5),
+
+ 
 
         ("Hemoglobina", "g/dL", 12.0, 16.5),
 
+ 
+
         ("Hematócrito", "%", 36.0, 50.0),
+
+ 
 
         ("VCM", "fL", 80.0, 100.0),
 
+ 
+
         ("HCM", "pg", 27.0, 33.0),
+
+ 
 
         ("CHCM", "g/dL", 31.5, 36.0),
 
+ 
+
         ("RDW", "%", 11.5, 14.5),
+
+ 
 
         ("Leucócitos totais", "/mm³", 4000.0, 11000.0),
 
+ 
+
         ("Neutrófilos", "%", 40.0, 70.0),
+
+ 
 
         ("Bastões", "%", 0.0, 5.0),
 
+ 
+
         ("Segmentados", "%", 40.0, 70.0),
+
+ 
 
         ("Linfócitos", "%", 20.0, 45.0),
 
+ 
+
         ("Monócitos", "%", 2.0, 10.0),
+
+ 
 
         ("Eosinófilos", "%", 1.0, 6.0),
 
+ 
+
         ("Basófilos", "%", 0.0, 2.0),
+
+ 
 
         ("Plaquetas", "/mm³", 150000.0, 450000.0),
 
+ 
+
         ("VPM", "fL", 7.4, 11.4),
+
+ 
 
         ("TP", "s", 10.0, 14.0),
 
+ 
+
         ("INR", "ratio", 0.8, 1.2),
+
+ 
 
         ("TTPa", "s", 25.0, 38.0),
 
+ 
+
         ("Fibrinogênio", "mg/dL", 200.0, 400.0),
 
+ 
+
     ],
+
+ 
 
     "Função renal e eletrólitos": [
 
+ 
+
         ("Ureia", "mg/dL", 15.0, 45.0),
+
+ 
 
         ("Creatinina", "mg/dL", 0.6, 1.2),
 
+ 
+
         ("TFGe", "mL/min/1,73m²", 60.0, 120.0),
+
+ 
 
         ("Sódio", "mEq/L", 135.0, 145.0),
 
+ 
+
         ("Potássio", "mEq/L", 3.5, 5.1),
+
+ 
 
         ("Cálcio total", "mg/dL", 8.5, 10.5),
 
+ 
+
         ("Cálcio ionizado", "mmol/L", 1.12, 1.32),
+
+ 
 
         ("Magnésio", "mg/dL", 1.7, 2.4),
 
+ 
+
         ("Fósforo", "mg/dL", 2.5, 4.5),
+
+ 
 
         ("Cloro", "mEq/L", 98.0, 107.0),
 
+ 
+
     ],
+
+ 
 
     "Função hepática": [
 
+ 
+
         ("AST/TGO", "U/L", 5.0, 40.0),
+
+ 
 
         ("ALT/TGP", "U/L", 7.0, 56.0),
 
+ 
+
         ("Fosfatase alcalina", "U/L", 40.0, 130.0),
+
+ 
 
         ("Gama-GT", "U/L", 8.0, 61.0),
 
+ 
+
         ("Bilirrubina total", "mg/dL", 0.2, 1.2),
+
+ 
 
         ("Bilirrubina direta", "mg/dL", 0.0, 0.4),
 
+ 
+
         ("Bilirrubina indireta", "mg/dL", 0.1, 0.8),
+
+ 
 
         ("Albumina", "g/dL", 3.5, 5.0),
 
+ 
+
         ("Proteínas totais", "g/dL", 6.0, 8.3),
 
+ 
+
     ],
+
+ 
 
     "Função tireoidiana": [
 
+ 
+
         ("TSH", "µUI/mL", 0.4, 4.5),
+
+ 
 
         ("T4 livre", "ng/dL", 0.8, 1.8),
 
+ 
+
         ("T3", "ng/dL", 80.0, 200.0),
+
+ 
 
         ("Anti-TPO", "UI/mL", 0.0, 35.0),
 
+ 
+
         ("Anti-tireoglobulina", "UI/mL", 0.0, 40.0),
 
+ 
+
     ],
+
+ 
 
     "Gasometria": [
 
+ 
+
         ("pH", "", 7.35, 7.45),
+
+ 
 
         ("pCO₂", "mmHg", 35.0, 45.0),
 
+ 
+
         ("pO₂", "mmHg", 80.0, 100.0),
+
+ 
 
         ("HCO₃⁻", "mEq/L", 22.0, 26.0),
 
+ 
+
         ("Base excess (BE)", "mEq/L", -3.0, 3.0),
+
+ 
 
         ("Saturação de O₂", "%", 95.0, 100.0),
 
+ 
+
         ("Lactato", "mmol/L", 0.5, 2.0),
 
+ 
+
     ],
+
+ 
 
     "Provas inflamatórias e infecciosas": [
 
+ 
+
         ("PCR", "mg/L", 0.0, 5.0),
+
+ 
 
         ("VHS", "mm/h", 0.0, 20.0),
 
+ 
+
         ("Procalcitonina", "ng/mL", 0.0, 0.5),
+
+ 
 
         ("Ferritina", "ng/mL", 30.0, 400.0),
 
+ 
+
     ],
+
+ 
 
     "Metabolismo glicídico": [
 
+ 
+
         ("Glicemia", "mg/dL", 70.0, 99.0),
+
+ 
 
         ("HbA1c", "%", 4.0, 5.6),
 
+ 
+
         ("Insulina", "µUI/mL", 2.6, 24.9),
+
+ 
 
         ("Cetonas séricas", "mmol/L", 0.0, 0.6),
 
+ 
+
     ],
+
+ 
 
     "Perfil lipídico": [
 
+ 
+
         ("Colesterol total", "mg/dL", 0.0, 190.0),
+
+ 
 
         ("HDL", "mg/dL", 40.0, 100.0),
 
+ 
+
         ("LDL", "mg/dL", 0.0, 130.0),
+
+ 
 
         ("VLDL", "mg/dL", 0.0, 40.0),
 
+ 
+
         ("Triglicerídeos", "mg/dL", 0.0, 150.0),
 
+ 
+
     ],
+
+ 
 
     "Marcadores cardíacos": [
 
+ 
+
         ("Troponina", "ng/L", 0.0, 14.0),
+
+ 
 
         ("CK-MB", "U/L", 0.0, 25.0),
 
+ 
+
         ("CPK", "U/L", 30.0, 200.0),
+
+ 
 
         ("BNP", "pg/mL", 0.0, 100.0),
 
+ 
+
         ("NT-proBNP", "pg/mL", 0.0, 125.0),
+
+ 
 
     ],
 
+ 
+
     "Outros exames": [],
 
+ 
+
 }
+
+ 
+
+ 
 
  
 
 # Subdivisões do hemograma na tela (os dados continuam salvos como "Hemograma")
 
+ 
+
 SUBGRUPOS_HEMOGRAMA = {
+
+ 
 
     "Eritrograma": ["Hemácias", "Hemoglobina", "Hematócrito", "VCM", "HCM", "CHCM", "RDW"],
 
+ 
+
     "Leucograma": ["Leucócitos totais", "Neutrófilos", "Bastões", "Segmentados", "Linfócitos", "Monócitos", "Eosinófilos", "Basófilos"],
+
+ 
 
     "Plaquetograma": ["Plaquetas", "VPM"],
 
+ 
+
     "Coagulograma": ["TP", "INR", "TTPa", "Fibrinogênio"],
 
+ 
+
 }
+
+ 
+
+ 
 
  
 
 CATEGORIAS_PRESCRICAO_PADRAO = [
 
+ 
+
     ("presc_itens_cuidados_gerais", "1. Cuidados gerais e repouso"),
+
+ 
 
     ("presc_itens_dieta", "2. Dieta"),
 
+ 
+
     ("presc_itens_hidratacao", "3. Hidratação / soluções venosas"),
+
+ 
 
     ("presc_itens_continuos", "4. Uso contínuo / conciliação"),
 
+ 
+
     ("presc_itens_ev", "5. Medicações endovenosas (EV)"),
+
+ 
 
     ("presc_itens_vo_outras", "6. Medicações VO e outras vias"),
 
+ 
+
     ("presc_itens_sintomaticos", "7. Sintomáticos / SN"),
 
+ 
+
     ("presc_itens_enfermagem", "8. Cuidados e orientações de enfermagem"),
+
+ 
 
 ]
 
  
 
+ 
+
+ 
+
 ESTRUTURA_PADRAO = {
+
+ 
 
     "1º Ano": {
 
+ 
+
         "Clínica Médica": ["Enfermaria 2A", "Enfermaria 2D", "Geriatria", "Dermatologia", "Subespecialidades"],
+
+ 
 
         "Pediatria": ["Enfermaria Geral", "Pronto Atendimento", "Ambulatório", "Neonatologia"],
 
+ 
+
         "Cirurgia": ["Abdominal", "Metabólica", "Plástica", "Cardio-torácica", "Enfermaria"],
+
+ 
 
         "Obstetrícia": ["Centro Obstétrico", "Alojamento Conjunto / Enfermaria", "Pré-natal de Alto Risco"],
 
+ 
+
         "Urgência e Emergência": ["Sala Vermelha", "Observação", "SAMU"],
+
+ 
 
         "MFC": ["UBS / ESF", "Visita Domiciliar"],
 
+ 
+
     },
+
+ 
 
     "2º Ano": {
 
+ 
+
         "Clínica Médica": ["Enfermaria", "Subespecialidades", "Ambulatório"],
+
+ 
 
         "Ginecologia": ["Ginecologia Geral", "Mastologia", "Uroginecologia / Endoscopia"],
 
+ 
+
         "Pediatria": ["Neonatologia", "Enfermaria", "Urgência Pediátrica"],
+
+ 
 
         "Cirurgia": ["Cirurgia Geral", "Cirurgia do Trauma", "Especialidades Cirúrgicas"],
 
+ 
+
         "UTI": ["UTI Geral", "UTI Coronariana"],
+
+ 
 
         "Psiquiatria": ["Enfermaria", "CAPS / Ambulatório", "Emergência Psiquiátrica"],
 
+ 
+
     },
+
+ 
 
 }
 
  
 
+ 
+
+ 
+
 FONTES_DO_SISTEMA = (
+
+ 
 
     "[RENAME / SUS] Conferir apresentação, diluição, ajuste renal/hepático, alergias e PCDTs vigentes. "
 
+ 
+
     "Priorizar diretrizes, bulas oficiais e contexto clínico."
 
+ 
+
 )
+
+ 
+
+ 
 
  
 
 st.markdown(
 
+ 
+
     """
+
+ 
 
     <style>
 
+ 
+
     @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap');
+
+ 
 
     .stApp { background: #F6F4EF !important; }
 
+ 
+
     .stApp .stMarkdown, .stApp p, .stApp li, .stApp label, .stApp button { font-family: "Newsreader", Georgia, serif !important; color: #1F1E1C; }
+
+ 
 
     [data-testid="stSidebar"] { background: #E4DFD4 !important; }
 
+ 
+
     .fc-box { background: #FCFBF8; border: 1px solid #C8C0B0; border-left: 4px solid #3B3731; border-radius: 8px; padding: 0.75rem 1rem; }
+
+ 
 
     </style>
 
+ 
+
     """,
 
+ 
+
     unsafe_allow_html=True,
+
+ 
 
 )
 
  
 
+ 
+
+ 
+
 if "autenticado" not in st.session_state:
+
+ 
 
     st.session_state.autenticado = False
 
  
 
+ 
+
+ 
+
 if not st.session_state.autenticado:
+
+ 
 
     st.title("Caderno Clínico")
 
+ 
+
     senha = st.text_input("Senha", type="password")
+
+ 
 
     if st.button("Entrar"):
 
+ 
+
         if senha == str(st.secrets.get("SENHA_ACESSO", "30150553")):
+
+ 
 
             st.session_state.autenticado = True
 
+ 
+
             st.rerun()
 
+ 
+
         st.error("Senha incorreta.")
+
+ 
 
     st.stop()
 
  
 
+ 
+
+ 
+
 client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+ 
 
 supabase = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 
@@ -676,25 +1348,51 @@ supabase = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 
  
 
+ 
+
+ 
+
+ 
+
 def mesclar_estrutura(salva):
+
+ 
 
     est = {a: {r: list(s) for r, s in rd.items()} for a, rd in ESTRUTURA_PADRAO.items()}
 
+ 
+
     if isinstance(salva, dict):
+
+ 
 
         for a, rd in salva.items():
 
+ 
+
             if a == "_excluidos" or not isinstance(rd, dict):
+
+ 
 
                 continue
 
+ 
+
             est.setdefault(a, {})
+
+ 
 
             for r, s in rd.items():
 
+ 
+
                 if isinstance(s, list) and s:
 
+ 
+
                     est[a][r] = [x for x in s if x]
+
+ 
 
     return est
 
@@ -702,19 +1400,43 @@ def mesclar_estrutura(salva):
 
  
 
+ 
+
+ 
+
+ 
+
 def parse_dt(s):
+
+ 
 
     for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
 
+ 
+
         try:
+
+ 
 
             return datetime.strptime(str(s).strip(), fmt)
 
+ 
+
         except ValueError:
+
+ 
 
             continue
 
+ 
+
     return None
+
+ 
+
+ 
+
+ 
 
  
 
@@ -722,31 +1444,59 @@ def parse_dt(s):
 
 def migrar_evolucoes(p):
 
+ 
+
     if isinstance(p.get("evolucoes_lista"), list) and p["evolucoes_lista"]:
+
+ 
 
         return p["evolucoes_lista"]
 
+ 
+
     raw = (p.get("evolucao_livre") or "").strip()
+
+ 
 
     if not raw:
 
+ 
+
         return []
+
+ 
 
     out = []
 
+ 
+
     for i, b in enumerate(re.split(r"\n\s*\n+", raw)):
+
+ 
 
         b = b.strip()
 
+ 
+
         if not b:
+
+ 
 
             continue
 
+ 
+
         m = re.match(r"^\[([^\]]+)\]\s*(.*)$", b, flags=re.S)
+
+ 
 
         dt_s, tx_s = (m.group(1).strip(), m.group(2).strip()) if m else ("Registro", b)
 
+ 
+
         out.append({"id": f"evo_{i}", "data_hora": dt_s, "texto": tx_s})
+
+ 
 
     return out
 
@@ -754,15 +1504,35 @@ def migrar_evolucoes(p):
 
  
 
+ 
+
+ 
+
+ 
+
 def sync_evolucoes(p):
+
+ 
 
     p["evolucao_livre"] = "\n\n".join(
 
+ 
+
         f"[{x.get('data_hora','').strip()}] {x.get('texto','').strip()}".strip()
+
+ 
 
         for x in p.get("evolucoes_lista", []) if x.get("texto", "").strip()
 
+ 
+
     )
+
+ 
+
+ 
+
+ 
 
  
 
@@ -770,41 +1540,79 @@ def sync_evolucoes(p):
 
 def normalizar_paciente(p):
 
+ 
+
     p.setdefault("identificacao", "Paciente")
+
+ 
 
     p.setdefault("fotos", [])
 
+ 
+
     p.setdefault("exames_registros", [])
+
+ 
 
     p.setdefault("exames_custom_cat", {})
 
+ 
+
     p.setdefault("admissao", "")
+
+ 
 
     p.setdefault("evolucao_livre", "")
 
+ 
+
     p.setdefault("sintese_caso", "")
+
+ 
 
     p.setdefault("interpretacao_caso", "")
 
+ 
+
     p.setdefault("resumo_soap", "")
+
+ 
 
     p.setdefault("prescricao_recolhida", False)
 
+ 
+
     p.setdefault("analise_prescricao_integrada", "")
+
+ 
 
     p.setdefault("analise_prescricao_farmaco", "")
 
+ 
+
     p.setdefault("revisao_critica_prescricao", "")
+
+ 
 
     for k, _ in CATEGORIAS_PRESCRICAO_PADRAO:
 
+ 
+
         if not isinstance(p.get(k), list):
+
+ 
 
             p[k] = []
 
+ 
+
     p["evolucoes_lista"] = migrar_evolucoes(p)
 
+ 
+
     sync_evolucoes(p)
+
+ 
 
     return p
 
@@ -812,33 +1620,71 @@ def normalizar_paciente(p):
 
  
 
+ 
+
+ 
+
+ 
+
 def normalizar_dados(d):
+
+ 
 
     d.setdefault("pacientes", [])
 
+ 
+
     d.setdefault("referencias_texto", "")
+
+ 
 
     d.setdefault("usar_fontes_sistema", True)
 
+ 
+
     d.setdefault("caderno_erros", [])
+
+ 
 
     d.setdefault("cronograma", {})
 
+ 
+
     d.setdefault("registro_provas", [])
+
+ 
 
     d["estrutura_subrodizios"] = mesclar_estrutura(d.get("estrutura_subrodizios"))
 
+ 
+
     for p in d["pacientes"]:
+
+ 
 
         normalizar_paciente(p)
 
+ 
+
     for q in d["caderno_erros"]:
+
+ 
 
         q.setdefault("usar_refs_gerais", True)
 
+ 
+
         q.setdefault("flashcard", "")
 
+ 
+
     return d
+
+ 
+
+ 
+
+ 
 
  
 
@@ -846,29 +1692,55 @@ def normalizar_dados(d):
 
 def carregar_dados():
 
+ 
+
     try:
+
+ 
 
         resp = supabase.table("caderno_estado").select("dados").eq("id", "principal").execute()
 
+ 
+
     except Exception as e:
+
+ 
 
         if "cache_dados" in st.session_state:
 
+ 
+
             st.warning(f"Supabase indisponível, mostrando a última cópia: {e}")
+
+ 
 
             return st.session_state["cache_dados"]
 
+ 
+
         # Sem os dados reais, parar: salvar agora apagaria tudo o que está no banco.
+
+ 
 
         st.error(f"Não foi possível carregar seus dados. Recarregue a página. Detalhe: {e}")
 
+ 
+
         st.stop()
+
+ 
 
     salvo = resp.data[0].get("dados") if resp.data else None
 
+ 
+
     d = normalizar_dados(salvo or {})
 
+ 
+
     st.session_state["cache_dados"] = d
+
+ 
 
     return d
 
@@ -876,27 +1748,59 @@ def carregar_dados():
 
  
 
+ 
+
+ 
+
+ 
+
 def salvar_dados(d):
+
+ 
 
     normalizar_dados(d)
 
+ 
+
     st.session_state["cache_dados"] = d
+
+ 
 
     try:
 
+ 
+
         supabase.table("caderno_estado").upsert({
+
+ 
 
             "id": "principal", "dados": d, "atualizado_em": datetime.utcnow().isoformat()
 
+ 
+
         }).execute()
+
+ 
 
         return True
 
+ 
+
     except Exception as e:
+
+ 
 
         st.error(f"Erro ao salvar: {e}")
 
+ 
+
         return False
+
+ 
+
+ 
+
+ 
 
  
 
@@ -904,23 +1808,47 @@ def salvar_dados(d):
 
 def upload_foto(arquivo, pasta_id):
 
+ 
+
     try:
+
+ 
 
         caminho = f"{pasta_id}/{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}_{re.sub(r'[^A-Za-z0-9._-]', '_', arquivo.name)}"
 
+ 
+
         supabase.storage.from_(BUCKET_FOTOS).upload(
+
+ 
 
             path=caminho, file=arquivo.getvalue(), file_options={"content-type": arquivo.type or "image/jpeg"}
 
+ 
+
         )
+
+ 
 
         return caminho
 
+ 
+
     except Exception as e:
+
+ 
 
         st.error(f"Erro no upload: {e}")
 
+ 
+
         return None
+
+ 
+
+ 
+
+ 
 
  
 
@@ -928,35 +1856,67 @@ def upload_foto(arquivo, pasta_id):
 
 def url_foto(caminho):
 
+ 
+
     if not caminho:
+
+ 
 
         return None
 
+ 
+
     cache = st.session_state.setdefault("cache_urls", {})
+
+ 
 
     agora = time.time()
 
+ 
+
     item = cache.get(caminho)
+
+ 
 
     if item and item["expira"] > agora:
 
+ 
+
         return item["url"]
+
+ 
 
     try:
 
+ 
+
         s = supabase.storage.from_(BUCKET_FOTOS).create_signed_url(caminho, 3600)
+
+ 
 
         url = s.get("signedURL") or s.get("signedUrl")
 
+ 
+
         if url:
+
+ 
 
             cache[caminho] = {"url": url, "expira": agora + 3300}
 
+ 
+
             return url
+
+ 
 
     except Exception:
 
+ 
+
         pass
+
+ 
 
     return item["url"] if item else None
 
@@ -964,17 +1924,35 @@ def url_foto(caminho):
 
  
 
+ 
+
+ 
+
+ 
+
 def config_gemini(modelo, em_json):
+
+ 
 
     opcoes = {}
 
+ 
+
     if em_json:
+
+ 
 
         opcoes["response_mime_type"] = "application/json"
 
+ 
+
     if modelo.startswith("gemini-3"):  # menos tempo "pensando" antes de responder
 
+ 
+
         opcoes["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+
+ 
 
     return types.GenerateContentConfig(**opcoes)
 
@@ -982,41 +1960,87 @@ def config_gemini(modelo, em_json):
 
  
 
+ 
+
+ 
+
+ 
+
 def chamar_gemini(prompt, extra=None, em_json=False, modelos=None):
+
+ 
 
     conteudo = [prompt] + (extra or [])
 
+ 
+
     ultimo = None
+
+ 
 
     for modelo in modelos or MODELOS_RAPIDOS:
 
+ 
+
         for t in range(2):
+
+ 
 
             try:
 
+ 
+
                 r = client.models.generate_content(model=modelo, contents=conteudo, config=config_gemini(modelo, em_json))
+
+ 
 
                 if r and r.text:
 
+ 
+
                     return r.text.strip()
 
+ 
+
                 break
+
+ 
 
             except Exception as e:
 
+ 
+
                 ultimo = e
+
+ 
 
                 if any(k in str(e) for k in ("429", "503", "UNAVAILABLE", "RESOURCE_EXHAUSTED")):
 
+ 
+
                     time.sleep(1.5 * (t + 1))
+
+ 
 
                     continue
 
+ 
+
                 break
+
+ 
 
     st.error(f"Gemini não respondeu: {ultimo}")
 
+ 
+
     return None
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1024,37 +2048,75 @@ def chamar_gemini(prompt, extra=None, em_json=False, modelos=None):
 
 def escrever_gemini(prompt, extra=None):
 
+ 
+
     """Mostra o texto na tela à medida que chega. Devolve o texto completo ou None."""
+
+ 
 
     ultimo = None
 
+ 
+
     area = st.empty()
+
+ 
 
     for modelo in MODELOS_RAPIDOS:
 
+ 
+
         texto = ""
+
+ 
 
         try:
 
+ 
+
             for parte in client.models.generate_content_stream(model=modelo, contents=[prompt] + (extra or []), config=config_gemini(modelo, False)):
+
+ 
 
                 texto += parte.text or ""
 
+ 
+
                 area.markdown(texto)
+
+ 
 
             if texto.strip():
 
+ 
+
                 return texto.strip()
+
+ 
 
         except Exception as e:
 
+ 
+
             ultimo = e
+
+ 
 
     area.empty()
 
+ 
+
     st.error(f"Gemini não respondeu: {ultimo}")
 
+ 
+
     return None
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1062,29 +2124,55 @@ def escrever_gemini(prompt, extra=None):
 
 def extrair_json(txt):
 
+ 
+
     if not txt:
+
+ 
 
         return None
 
+ 
+
     limpo = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip(), flags=re.I | re.S)
+
+ 
 
     try:
 
+ 
+
         return json.loads(limpo)
+
+ 
 
     except Exception:
 
+ 
+
         m = re.search(r"\{.*\}", limpo, flags=re.S)
+
+ 
 
         if m:
 
+ 
+
             try:
+
+ 
 
                 return json.loads(m.group(0))
 
+ 
+
             except Exception:
 
+ 
+
                 return None
+
+ 
 
     return None
 
@@ -1092,17 +2180,35 @@ def extrair_json(txt):
 
  
 
+ 
+
+ 
+
+ 
+
 def catalogo_cat(p, cat):
+
+ 
 
     base = list(CATEGORIAS_EXAMES_LAB.get(cat, []))
 
+ 
+
     nomes = {x[0].lower() for x in base}
+
+ 
 
     for item in p.get("exames_custom_cat", {}).get(cat, []):
 
+ 
+
         if isinstance(item, (list, tuple)) and len(item) >= 2 and item[0].lower() not in nomes:
 
+ 
+
             base.append((item[0], item[1], item[2] if len(item) > 2 else None, item[3] if len(item) > 3 else None))
+
+ 
 
     return base
 
@@ -1110,67 +2216,135 @@ def catalogo_cat(p, cat):
 
  
 
+ 
+
+ 
+
+ 
+
 def adicionar_exames_dedup(p, itens):
+
+ 
 
     regs = p.setdefault("exames_registros", [])
 
+ 
+
     vistas = {
+
+ 
 
         (str(r.get("coletado_em", "")).strip(), str(r.get("categoria", "")).lower(), str(r.get("amostra", "")).lower(), str(r.get("parametro", "")).lower())
 
+ 
+
         for r in regs
+
+ 
 
     }
 
+ 
+
     ins = 0
+
+ 
 
     for it in itens:
 
+ 
+
         try:
+
+ 
 
             val = float(str(it.get("valor", "")).replace(",", "."))
 
+ 
+
         except ValueError:
 
+ 
+
             continue
+
+ 
 
         dt_o = parse_dt(it.get("coletado_em", ""))
 
+ 
+
         dt_n = dt_o.strftime("%d/%m/%Y %H:%M") if dt_o else str(it.get("coletado_em", "")).strip()
+
+ 
 
         cat = str(it.get("categoria") or "Outros exames").strip()
 
+ 
+
         am = str(it.get("amostra") or "").strip()
+
+ 
 
         param = str(it.get("parametro") or "").strip()
 
+ 
+
         if not param:
 
+ 
+
             continue
+
+ 
 
         k = (dt_n, cat.lower(), am.lower(), param.lower())
 
+ 
+
         if k in vistas:
+
+ 
 
             continue
 
+ 
+
         vistas.add(k)
+
+ 
 
         regs.append({
 
+ 
+
             "id": f"lab_{int(time.time()*1000)}_{ins}", "categoria": cat, "amostra": am,
+
+ 
 
             "parametro": param, "valor": val, "unidade": str(it.get("unidade") or "").strip(),
 
+ 
+
             "ref_min": it.get("ref_min"), "ref_max": it.get("ref_max"),
+
+ 
 
             "coletado_em": dt_n, "revisado": bool(it.get("revisado", True)), "alerta": str(it.get("alerta") or "").strip(),
 
+ 
+
         })
+
+ 
 
         ins += 1
 
+ 
+
     regs.sort(key=lambda r: parse_dt(r.get("coletado_em", "")) or datetime.min)
+
+ 
 
     return ins
 
@@ -1178,35 +2352,71 @@ def adicionar_exames_dedup(p, itens):
 
  
 
+ 
+
+ 
+
+ 
+
 def extrair_exames_pdf(arquivo):
+
+ 
 
     raw = arquivo.getvalue()
 
+ 
+
     leitor = PdfReader(arquivo)
+
+ 
 
     txt = "\n\n".join(f"[Pág {i+1}]\n{(pg.extract_text() or '').strip()}" for i, pg in enumerate(leitor.pages) if (pg.extract_text() or "").strip())
 
+ 
+
     prompt = (
+
+ 
 
         "Extraia exames com datas/coletas separadas sem inventar dados. Se houver dúvida de OCR, marque revisado: false e preencha alerta.\n"
 
+ 
+
         'Responda em JSON: {"itens":[{"coletado_em":"","categoria":"","amostra":"","parametro":"","valor":0.0,"unidade":"","ref_min":null,"ref_max":null,"revisado":true,"alerta":""}]}'
 
+ 
+
     )
+
+ 
 
     nomes = "; ".join(f"{c}: {', '.join(x[0] for x in l)}" for c, l in CATEGORIAS_EXAMES_LAB.items() if l)
 
+ 
+
     prompt += (
+
+ 
 
         f"\nUse exatamente estes nomes de categoria e parâmetro quando o exame corresponder: {nomes}."
 
+ 
+
         "\nData no formato DD/MM/AAAA HH:MM. Se não houver data, deixe vazio. Gasometria: amostra = arterial ou venosa."
+
+ 
 
     )
 
+ 
+
     extra = [f"TEXTO:\n{txt[:35000]}"] if len(txt) >= 120 else [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
 
+ 
+
     parsed = extrair_json(chamar_gemini(prompt, extra, em_json=True, modelos=MODELOS_GEMINI))
+
+ 
 
     return parsed.get("itens", []) if isinstance(parsed, dict) and isinstance(parsed.get("itens"), list) else []
 
@@ -1214,41 +2424,83 @@ def extrair_exames_pdf(arquivo):
 
  
 
+ 
+
+ 
+
+ 
+
 def classificar_tendencia(valores, ref_min=None, ref_max=None):
+
+ 
 
     """Variações menores que 10% da faixa de referência (ou 8% da média) contam como estáveis."""
 
+ 
+
     if len(valores) < 2:
+
+ 
 
         return "1 coleta"
 
+ 
+
     if pd.notna(ref_min) and pd.notna(ref_max) and float(ref_max) > float(ref_min):
+
+ 
 
         limiar = 0.10 * (float(ref_max) - float(ref_min))
 
+ 
+
     else:
+
+ 
 
         limiar = 0.08 * abs(sum(valores) / len(valores))
 
+ 
+
     difs = [b - a for a, b in zip(valores, valores[1:])]
+
+ 
 
     subiu = any(d > limiar for d in difs)
 
+ 
+
     desceu = any(d < -limiar for d in difs)
+
+ 
 
     if subiu and desceu:
 
+ 
+
         return "↕ Oscilando"
+
+ 
 
     total = valores[-1] - valores[0]
 
+ 
+
     if total > limiar:
+
+ 
 
         return "↑ Subindo"
 
+ 
+
     if total < -limiar:
 
+ 
+
         return "↓ Descendo"
+
+ 
 
     return "→ Estável"
 
@@ -1256,43 +2508,87 @@ def classificar_tendencia(valores, ref_min=None, ref_max=None):
 
  
 
+ 
+
+ 
+
+ 
+
 def serie_exames(p):
+
+ 
 
     """Registros com data válida, na ordem do catálogo (hemograma, renal, hepática...)."""
 
+ 
+
     df = pd.DataFrame(p.get("exames_registros", []))
+
+ 
 
     if df.empty:
 
+ 
+
         return df
+
+ 
 
     for col in ("amostra", "categoria", "unidade", "ref_min", "ref_max"):
 
+ 
+
         if col not in df:
+
+ 
 
             df[col] = None
 
+ 
+
     df["_dt"] = df["coletado_em"].apply(parse_dt)
+
+ 
 
     df["valor"] = pd.to_numeric(df["valor"], errors="coerce")
 
+ 
+
     df = df.dropna(subset=["_dt", "valor"])
+
+ 
 
     if df.empty:
 
+ 
+
         return df
+
+ 
 
     ordem = {}
 
+ 
+
     for i, cat in enumerate(CATEGORIAS_EXAMES_LAB):
+
+ 
 
         for j, item in enumerate(catalogo_cat(p, cat)):
 
+ 
+
             ordem[(cat, item[0])] = i * 1000 + j
+
+ 
 
     df["exame"] = [f"{r.parametro} ({r.amostra})" if r.amostra else r.parametro for r in df.itertuples()]
 
+ 
+
     df["_ordem"] = [ordem.get((r.categoria, r.parametro), 10**6) for r in df.itertuples()]
+
+ 
 
     return df.sort_values(["_ordem", "exame", "_dt"])
 
@@ -1300,43 +2596,87 @@ def serie_exames(p):
 
  
 
+ 
+
+ 
+
+ 
+
 def quadro_evolutivo(df):
+
+ 
 
     """Uma linha por exame, uma coluna por data de coleta, com tendência."""
 
+ 
+
     datas = sorted(df["_dt"].unique())
+
+ 
 
     linhas = []
 
+ 
+
     for nome, s in df.groupby("exame", sort=False):
+
+ 
 
         ult = s.iloc[-1]
 
+ 
+
         r0, r1 = pd.to_numeric(ult["ref_min"], errors="coerce"), pd.to_numeric(ult["ref_max"], errors="coerce")
+
+ 
 
         alterado = (pd.notna(r0) and ult["valor"] < r0) or (pd.notna(r1) and ult["valor"] > r1)
 
+ 
+
         linha = {
+
+ 
 
             "Exame": nome, "Unidade": ult["unidade"] or "",
 
+ 
+
             "Tendência": classificar_tendencia(s["valor"].tolist(), r0, r1),
+
+ 
 
             "Último": "alterado" if alterado else ("na faixa" if pd.notna(r0) or pd.notna(r1) else ""),
 
+ 
+
         }
+
+ 
 
         por_data = dict(zip(s["_dt"], s["valor"]))
 
+ 
+
         for d in datas:
+
+ 
 
             d = pd.Timestamp(d)
 
+ 
+
             v = por_data.get(d)
+
+ 
 
             linha[d.strftime("%d/%m/%y %H:%M").replace(" 00:00", "")] = "" if v is None else f"{v:g}"
 
+ 
+
         linhas.append(linha)
+
+ 
 
     return pd.DataFrame(linhas)
 
@@ -1344,15 +2684,35 @@ def quadro_evolutivo(df):
 
  
 
+ 
+
+ 
+
+ 
+
 def texto_prescricao(p):
+
+ 
 
     return "\n\n".join(
 
+ 
+
         f"{tit}:\n" + "\n".join(f"- {x}" for x in p.get(k, []) if x.strip())
+
+ 
 
         for k, tit in CATEGORIAS_PRESCRICAO_PADRAO if any(x.strip() for x in p.get(k, []))
 
+ 
+
     )
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1360,19 +2720,39 @@ def texto_prescricao(p):
 
 def texto_exames_ia(p):
 
+ 
+
     regs = p.get("exames_registros", [])
+
+ 
 
     if not regs:
 
+ 
+
         return "Sem exames cadastrados (informar limitação e quais exames são necessários)."
+
+ 
 
     return "\n".join(
 
+ 
+
         f"{r.get('coletado_em','')} | {r.get('categoria','')}{' ['+r['amostra']+']' if r.get('amostra') else ''} | {r.get('parametro')}: {r.get('valor')} {r.get('unidade','')}"
+
+ 
 
         for r in regs[-80:]
 
+ 
+
     )
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1380,23 +2760,43 @@ def texto_exames_ia(p):
 
 def carregar_fontes():
 
+ 
+
     """Os PDFs ficam numa linha separada do banco e são lidos uma vez por sessão, para não pesar o app."""
+
+ 
 
     if "fontes" not in st.session_state:
 
+ 
+
         try:
+
+ 
 
             resp = supabase.table("caderno_estado").select("dados").eq("id", "fontes").execute()
 
+ 
+
         except Exception as e:
+
+ 
 
             st.warning(f"Não foi possível carregar as fontes: {e}")
 
+ 
+
             return None
+
+ 
 
         salvo = resp.data[0].get("dados") if resp.data else None
 
+ 
+
         st.session_state["fontes"] = (salvo or {}).get("lista", [])
+
+ 
 
     return st.session_state["fontes"]
 
@@ -1404,25 +2804,55 @@ def carregar_fontes():
 
  
 
+ 
+
+ 
+
+ 
+
 def salvar_fontes(lista):
+
+ 
 
     try:
 
+ 
+
         supabase.table("caderno_estado").upsert({
+
+ 
 
             "id": "fontes", "dados": {"lista": lista}, "atualizado_em": datetime.utcnow().isoformat()
 
+ 
+
         }).execute()
+
+ 
 
     except Exception as e:
 
+ 
+
         st.error(f"Erro ao salvar a fonte: {e}")
+
+ 
 
         return False
 
+ 
+
     st.session_state["fontes"] = lista
 
+ 
+
     return True
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1430,15 +2860,27 @@ def salvar_fontes(lista):
 
 def paginas_pdf(arquivo):
 
+ 
+
     paginas = []
+
+ 
 
     for i, pg in enumerate(PdfReader(arquivo).pages):
 
+ 
+
         t = (pg.extract_text() or "").strip()
+
+ 
 
         if t:
 
+ 
+
             paginas.append([i + 1, t])
+
+ 
 
     return paginas
 
@@ -1446,43 +2888,87 @@ def paginas_pdf(arquivo):
 
  
 
+ 
+
+ 
+
+ 
+
 def trechos_relevantes(fontes, consulta, limite=9000):
+
+ 
 
     """Escolhe os trechos dos PDFs que mais citam os termos da prescrição e do caso."""
 
+ 
+
     termos = {t for t in re.findall(r"[a-zà-ú]{6,}", consulta.lower())}
+
+ 
 
     achados = []
 
+ 
+
     for f in fontes:
+
+ 
 
         for pagina, texto in f["paginas"]:
 
+ 
+
             for i in range(0, len(texto), 1200):
+
+ 
 
                 trecho = texto[i:i + 1500]
 
+ 
+
                 baixo = trecho.lower()
+
+ 
 
                 nota = sum(1 for t in termos if t in baixo)
 
+ 
+
                 if nota:
+
+ 
 
                     achados.append((nota, f"[{f['nome']}, p. {pagina}] {trecho}"))
 
+ 
+
     achados.sort(key=lambda x: x[0], reverse=True)
+
+ 
 
     saida, total = [], 0
 
+ 
+
     for _, trecho in achados:
+
+ 
 
         if total + len(trecho) > limite:
 
+ 
+
             break
+
+ 
 
         saida.append(trecho)
 
+ 
+
         total += len(trecho)
+
+ 
 
     return "\n\n".join(saida)
 
@@ -1490,75 +2976,151 @@ def trechos_relevantes(fontes, consulta, limite=9000):
 
  
 
+ 
+
+ 
+
+ 
+
 def painel_fontes():
+
+ 
 
     fontes = carregar_fontes()
 
+ 
+
     if fontes is None:
+
+ 
 
         return
 
+ 
+
     with st.expander(f"Referências em PDF ({len(fontes)})"):
+
+ 
 
         n = st.session_state.get("n_upload_fontes", 0)
 
+ 
+
         arqs = st.file_uploader("Adicionar PDFs (diretrizes, protocolos, bulas)", type=["pdf"],
+
+ 
 
                                 accept_multiple_files=True, key=f"up_fontes_{n}")
 
+ 
+
         if arqs and st.button("Adicionar como fonte"):
+
+ 
 
             novas, sem_texto = list(fontes), []
 
+ 
+
             with st.spinner("Lendo PDFs..."):
+
+ 
 
                 for a in arqs:
 
+ 
+
                     paginas, total = [], 0
+
+ 
 
                     for num, texto in paginas_pdf(a):
 
+ 
+
                         if total >= 300000:
+
+ 
 
                             st.session_state["aviso_fontes"] = f"{a.name} é muito longo: só as páginas até {num - 1} foram guardadas."
 
+ 
+
                             break
+
+ 
 
                         paginas.append([num, texto])
 
+ 
+
                         total += len(texto)
+
+ 
 
                     if paginas:
 
+ 
+
                         novas = [f for f in novas if f["nome"] != a.name] + [{"nome": a.name, "paginas": paginas}]
+
+ 
 
                     else:
 
+ 
+
                         sem_texto.append(a.name)
+
+ 
 
             if salvar_fontes(novas):
 
+ 
+
                 if sem_texto:
+
+ 
 
                     st.session_state["aviso_fontes"] = f"Sem texto legível (PDF escaneado): {', '.join(sem_texto)}"
 
+ 
+
                 st.session_state["n_upload_fontes"] = n + 1
+
+ 
 
                 st.rerun()
 
+ 
+
         if "aviso_fontes" in st.session_state:
+
+ 
 
             st.warning(st.session_state.pop("aviso_fontes"))
 
+ 
+
         for i, f in enumerate(fontes):
+
+ 
 
             c1, c2 = st.columns([4, 1])
 
+ 
+
             c1.write(f["nome"])
+
+ 
 
             if c2.button("Remover", key=f"rmf_{i}"):
 
+ 
+
                 if salvar_fontes([x for x in fontes if x is not f]):
+
+ 
 
                     st.rerun()
 
@@ -1566,33 +3128,67 @@ def painel_fontes():
 
  
 
+ 
+
+ 
+
+ 
+
 def extrair_prescricao_pdf(arquivo):
+
+ 
 
     raw = arquivo.getvalue()
 
+ 
+
     txt = "\n".join(t for _, t in paginas_pdf(arquivo))
+
+ 
 
     chaves = "; ".join(f'"{k}" = {t}' for k, t in CATEGORIAS_PRESCRICAO_PADRAO)
 
+ 
+
     prompt = (
+
+ 
 
         "Transcreva os itens desta prescrição, sem resumir, corrigir nem inventar. Mantenha dose, via, frequência e observações. "
 
+ 
+
         "Um item por texto da lista. Não inclua nome, registro nem outros dados de identificação do paciente. "
+
+ 
 
         f"Responda em JSON com estas chaves, cada uma sendo uma lista de textos: {chaves}."
 
+ 
+
     )
+
+ 
 
     extra = [f"TEXTO:\n{txt[:35000]}"] if len(txt) >= 120 else [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
 
+ 
+
     lido = extrair_json(chamar_gemini(prompt, extra, em_json=True, modelos=MODELOS_GEMINI))
+
+ 
 
     if not isinstance(lido, dict):
 
+ 
+
         return None
 
+ 
+
     itens = {k: [str(x).strip() for x in lido.get(k) or [] if str(x).strip()] for k, _ in CATEGORIAS_PRESCRICAO_PADRAO}
+
+ 
 
     return itens if any(itens.values()) else None
 
@@ -1600,75 +3196,151 @@ def extrair_prescricao_pdf(arquivo):
 
  
 
+ 
+
+ 
+
+ 
+
 def importar_prescricao(p, dados):
+
+ 
 
     pid = p["id"]
 
+ 
+
     chave = f"rx_{pid}"
+
+ 
 
     with st.expander("Importar prescrição de um PDF", expanded=chave in st.session_state):
 
+ 
+
         n = st.session_state.get(f"n_{chave}", 0)
+
+ 
 
         arq = st.file_uploader("PDF da prescrição", type=["pdf"], key=f"up_{chave}_{n}", label_visibility="collapsed")
 
+ 
+
         if arq and st.button("Ler PDF", key=f"ler_{chave}"):
+
+ 
 
             with st.spinner("Lendo a prescrição..."):
 
+ 
+
                 lido = extrair_prescricao_pdf(arq)
+
+ 
 
             if lido:
 
+ 
+
                 st.session_state[chave] = lido
+
+ 
 
                 for k, _ in CATEGORIAS_PRESCRICAO_PADRAO:
 
+ 
+
                     st.session_state[f"{chave}_{k}"] = "\n".join(lido[k])
+
+ 
 
             else:
 
+ 
+
                 st.warning("Não consegui reconhecer itens neste PDF.")
+
+ 
 
         if chave not in st.session_state:
 
+ 
+
             return
+
+ 
 
         st.caption("Confira cada item com o original antes de salvar.")
 
+ 
+
         textos = {k: st.text_area(tit, key=f"{chave}_{k}") for k, tit in CATEGORIAS_PRESCRICAO_PADRAO}
+
+ 
 
         modo = "Substituir a atual"
 
+ 
+
         if texto_prescricao(p):
+
+ 
 
             modo = st.radio("Como salvar", ["Substituir a atual", "Acrescentar à atual"], horizontal=True, key=f"modo_{chave}")
 
+ 
+
         c1, c2 = st.columns(2)
+
+ 
 
         salvar = c1.button("Salvar prescrição importada", type="primary", key=f"ok_{chave}")
 
+ 
+
         descartar = c2.button("Descartar", key=f"no_{chave}")
+
+ 
 
         if salvar:
 
+ 
+
             for k, txt in textos.items():
+
+ 
 
                 novos = [x.strip() for x in txt.splitlines() if x.strip()]
 
+ 
+
                 p[k] = p.get(k, []) + novos if modo.startswith("Acrescentar") else novos
+
+ 
 
             # A análise antiga não vale para a prescrição nova
 
+ 
+
             for c, _, _ in MODELOS_ANALISE.values():
+
+ 
 
                 p[c] = ""
 
+ 
+
         if (salvar and salvar_dados(dados)) or descartar:
+
+ 
 
             st.session_state.pop(chave)
 
+ 
+
             st.session_state[f"n_{chave}"] = n + 1
+
+ 
 
             st.rerun()
 
@@ -1676,15 +3348,31 @@ def importar_prescricao(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def contexto_fontes(dados, consulta):
+
+ 
 
     base = ""
 
+ 
+
     if dados.get("usar_fontes_sistema"):
+
+ 
 
         base = FONTES_DO_SISTEMA + "\n" + dados.get("referencias_texto", "")[:4000]
 
+ 
+
     trechos = trechos_relevantes(carregar_fontes() or [], consulta)
+
+ 
 
     return f"\n\nFontes:\n{base}\n\nTRECHOS DOS PDFs:\n{trechos or 'nenhum'}"
 
@@ -1692,59 +3380,119 @@ def contexto_fontes(dados, consulta):
 
  
 
+ 
+
+ 
+
+ 
+
 REGRAS_IA = (
+
+ 
 
     "Escreva em português do Brasil, em markdown, sem emojis e sem frases de introdução. "
 
+ 
+
     "Use apenas os dados fornecidos; o que não foi informado deve ser dito como não informado. "
+
+ 
 
     "Não invente referências. Só cite uma fonte, no formato (nome do PDF, p. X), quando a afirmação estiver "
 
+ 
+
     "nos trechos fornecidos; não comente o que falta neles. Explicite incertezas."
+
+ 
 
 )
 
  
 
+ 
+
+ 
+
 MODELOS_ANALISE = {
+
+ 
 
     "integrada": ("analise_prescricao_integrada", "Interpretação", """
 
+ 
+
 Interprete a prescrição de forma didática, para a estudante ler e explicar a si mesma.
+
+ 
 
 Frases curtas, palavras simples, explicando cada termo difícil. Entre 400 e 600 palavras.
 
+ 
+
 Formato:
+
+ 
 
 ### A história em uma frase
 
+ 
+
 ### Conferir antes (no máximo 4 tópicos: só contradições, doses e riscos importantes)
+
+ 
 
 ### 1. Título do problema em forma de pergunta
 
+ 
+
 **O problema:** uma ou duas frases sobre o mecanismo.
+
+ 
 
 - **Item**: por que está aqui (uma linha; acrescente o cuidado principal só se for relevante).
 
+ 
+
 Use no máximo 5 blocos numerados e junte itens parecidos, sem omitir nenhum.
+
+ 
 
 ### Para explicar em 1 minuto (um parágrafo curto ligando os blocos)"""),
 
+ 
+
     "farmaco": ("analise_prescricao_farmaco", "Farmacologia", """
+
+ 
 
 Farmacologia didática e direta. Agrupe por objetivo com títulos "###". Para cada fármaco, no máximo três linhas:
 
+ 
+
 - **Nome** (classe): como age, em palavras simples. Para que serve aqui. **Cuidado:** o principal.
+
+ 
 
 Não omita fármacos; ignore cuidados não medicamentosos."""),
 
+ 
+
     "critica": ("revisao_critica_prescricao", "Revisão crítica", """
+
+ 
 
 Revisão crítica curta, com no máximo 8 achados, do mais grave ao menos grave, em três títulos:
 
+ 
+
 "### Problema identificado", "### Possível problema" e "### Ponto de atenção".
 
+ 
+
 Cada achado em até duas linhas: o item, o motivo e o que conferir."""),
+
+ 
 
 }
 
@@ -1752,25 +3500,51 @@ Cada achado em até duas linhas: o item, o motivo e o que conferir."""),
 
  
 
+ 
+
+ 
+
+ 
+
 def gerar_analise(p, dados, tipo):
+
+ 
 
     chave, _, instrucao = MODELOS_ANALISE[tipo]
 
+ 
+
     fontes = contexto_fontes(dados, texto_prescricao(p) + " " + p.get("admissao", "")[:2000])
+
+ 
 
     res = escrever_gemini(
 
+ 
+
         f"{instrucao}\n\n{REGRAS_IA}\n\nAdmissão: {p.get('admissao','')[:6000]}\n"
+
+ 
 
         f"Evoluções: {p.get('evolucao_livre','')[-8000:]}\n"
 
+ 
+
         f"Prescrição:\n{texto_prescricao(p)}\nExames:\n{texto_exames_ia(p)}{fontes}"
+
+ 
 
     )
 
+ 
+
     if res:
 
+ 
+
         p[chave] = res
+
+ 
 
     return bool(res)
 
@@ -1778,47 +3552,95 @@ def gerar_analise(p, dados, tipo):
 
  
 
+ 
+
+ 
+
+ 
+
 def gerar_resumo_caso(p, dados):
+
+ 
 
     base = f"Admissão: {p.get('admissao','')}\nEvoluções: {p.get('evolucao_livre','')}\nExames:\n{texto_exames_ia(p)}\nPrescrição:\n{texto_prescricao(p)}"
 
+ 
+
     comum = (
+
+ 
 
         f"{REGRAS_IA} Não use mnemônicos, diagramas em texto, setas soltas, tabelas nem nome do paciente. "
 
+ 
+
         "Não repita a admissão. Quando as evoluções divergirem, vale a mais recente pela data escrita no texto. "
+
+ 
 
         "Não troque dose terapêutica por profilática: aponte a divergência."
 
+ 
+
     )
+
+ 
 
     base += contexto_fontes(dados, p.get("admissao", "")[:3000] + " " + texto_prescricao(p))
 
+ 
+
     sintese = chamar_gemini(
+
+ 
 
         f"Faça a síntese do caso em no máximo 150 palavras: quem é, queixa e tempo, achados decisivos, "
 
+ 
+
         f"hipótese principal, problemas ativos e situação atual. {comum}\n\n{base}"
 
+ 
+
     )
+
+ 
 
     if not sintese:
 
+ 
+
         return False
+
+ 
 
     interpretacao = chamar_gemini(
 
+ 
+
         f"Interprete o caso em no máximo 350 palavras, com os títulos '### Raciocínio' (como os problemas se ligam), "
+
+ 
 
         f"'### Exames que sustentam' (com a tendência) e '### Pendências e riscos'. Não repita a síntese. {comum}\n\n{base}"
 
+ 
+
     )
+
+ 
 
     if not interpretacao:
 
+ 
+
         return False
 
+ 
+
     p["sintese_caso"], p["interpretacao_caso"] = sintese, interpretacao
+
+ 
 
     return True
 
@@ -1826,23 +3648,47 @@ def gerar_resumo_caso(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def gerar_soap(p, dados):
+
+ 
 
     res = chamar_gemini(
 
+ 
+
         f"Resumo SOAP conciso, com S, O, A e P em títulos separados. {REGRAS_IA}\nAdmissão: {p.get('admissao','')}\n"
+
+ 
 
         f"Evoluções: {p.get('evolucao_livre','')}\nExames:\n{texto_exames_ia(p)}\nPrescrição:\n{texto_prescricao(p)}"
 
+ 
+
         + contexto_fontes(dados, p.get('admissao', '')[:3000] + ' ' + texto_prescricao(p))
+
+ 
 
     )
 
+ 
+
     if res:
+
+ 
 
         p["resumo_soap"] = res
 
+ 
+
         return True
+
+ 
 
     return False
 
@@ -1850,37 +3696,79 @@ def gerar_soap(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def flashcard_html(txt):
+
+ 
 
     linhas = [l.strip() for l in (txt or "").splitlines() if l.strip()]
 
+ 
+
     out, ul = [], False
+
+ 
 
     for l in linhas:
 
+ 
+
         m = re.match(r"^(?:•|-|\*)\s+(.*)$", l)
+
+ 
 
         if m:
 
+ 
+
             if not ul:
+
+ 
 
                 out.append("<ul>"); ul = True
 
+ 
+
             out.append(f"<li>{html.escape(m.group(1))}</li>")
+
+ 
 
         else:
 
+ 
+
             if ul:
+
+ 
 
                 out.append("</ul>"); ul = False
 
+ 
+
             out.append(f"<p>{html.escape(l)}</p>")
+
+ 
 
     if ul:
 
+ 
+
         out.append("</ul>")
 
+ 
+
     return "".join(out)
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1890,39 +3778,77 @@ def flashcard_html(txt):
 
  
 
+ 
+
+ 
+
 def tela_admissao(p, dados):
+
+ 
 
     pid = p["id"]
 
+ 
+
     with st.form(f"adm_{pid}"):
+
+ 
 
         txt = st.text_area("Admissão / Anamnese", value=p.get("admissao", ""), height=380)
 
+ 
+
         if st.form_submit_button("Salvar admissão"):
+
+ 
 
             p["admissao"] = txt.strip()
 
+ 
+
             if salvar_dados(dados):
+
+ 
 
                 st.success("Admissão salva.")
 
  
 
+ 
+
+ 
+
     vazio = not p.get("admissao", "").strip()
+
+ 
 
     if st.button("Gerar síntese e interpretação do caso", key=f"sint_{pid}", disabled=vazio):
 
+ 
+
         with st.spinner("Gerando..."):
+
+ 
 
             if gerar_resumo_caso(p, dados):
 
+ 
+
                 salvar_dados(dados); st.rerun()
+
+ 
 
     for chave, titulo in (("sintese_caso", "Síntese do caso"), ("interpretacao_caso", "Interpretação do caso")):
 
+ 
+
         if p.get(chave):
 
+ 
+
             with st.expander(titulo, expanded=False):
+
+ 
 
                 st.markdown(p[chave])
 
@@ -1930,27 +3856,59 @@ def tela_admissao(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def data_no_texto(texto):
+
+ 
 
     """Data escrita no cabeçalho da evolução, ex.: EVOLUÇÃO - 04/12/26."""
 
+ 
+
     linha = next((l for l in (texto or "").splitlines() if l.strip()), "")
+
+ 
 
     m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?!\d)", linha)
 
+ 
+
     if not m:
 
+ 
+
         return None
+
+ 
 
     d, mes, ano = (int(x) for x in m.groups())
 
+ 
+
     try:
+
+ 
 
         return datetime(ano + 2000 if ano < 100 else ano, mes, d)
 
+ 
+
     except ValueError:
 
+ 
+
         return None
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1958,7 +3916,15 @@ def data_no_texto(texto):
 
 def data_evolucao(e):
 
+ 
+
     return data_no_texto(e.get("texto")) or parse_dt(e.get("data_hora")) or datetime.min
+
+ 
+
+ 
+
+ 
 
  
 
@@ -1966,61 +3932,123 @@ def data_evolucao(e):
 
 def tela_evolucoes(p, dados):
 
+ 
+
     pid = p["id"]
+
+ 
 
     with st.form(f"nova_evo_{pid}", clear_on_submit=True):
 
+ 
+
         c1, c2 = st.columns(2)
+
+ 
 
         dia = c1.date_input("Data", value=datetime.now(ZoneInfo("America/Bahia")).date(), format="DD/MM/YYYY")
 
+ 
+
         hora = c2.time_input("Hora", value=None)
+
+ 
 
         txt = st.text_area("Nova evolução (se o título tiver data, ela é usada)", height=140)
 
+ 
+
         if st.form_submit_button("Registrar evolução") and txt.strip():
+
+ 
 
             quando = dia.strftime("%d/%m/%Y") + (hora.strftime(" %H:%M") if hora else "")
 
+ 
+
             escrita = data_no_texto(txt)
+
+ 
 
             if escrita:
 
+ 
+
                 quando = escrita.strftime("%d/%m/%Y")
 
+ 
+
             p["evolucoes_lista"].append({"id": f"e_{int(time.time()*1000)}", "data_hora": quando, "texto": txt.strip()})
+
+ 
 
             sync_evolucoes(p); salvar_dados(dados); st.rerun()
 
  
 
+ 
+
+ 
+
     ordenadas = sorted(p["evolucoes_lista"], key=data_evolucao, reverse=True)
+
+ 
 
     for i, e in enumerate(ordenadas):
 
+ 
+
         dt = data_evolucao(e)
+
+ 
 
         titulo = dt.strftime("%d/%m/%Y") if dt != datetime.min else e.get("data_hora", "Registro")
 
+ 
+
         with st.expander(f"Evolução de {titulo}", expanded=False):
+
+ 
 
             novo = st.text_area("Texto", value=e.get("texto", ""), height=160, key=f"ev_{pid}_{e['id']}", label_visibility="collapsed")
 
+ 
+
             c1, c2 = st.columns(2)
+
+ 
 
             if c1.button("Salvar alteração", key=f"evs_{pid}_{e['id']}"):
 
+ 
+
                 e["texto"] = novo.strip()
 
+ 
+
                 sync_evolucoes(p); salvar_dados(dados); st.rerun()
+
+ 
 
             if c2.checkbox("Quero excluir", key=f"evx_{pid}_{e['id']}") and c2.button("Excluir", key=f"evd_{pid}_{e['id']}"):
 
+ 
+
                 p["evolucoes_lista"] = [x for x in p["evolucoes_lista"] if x is not e]
+
+ 
 
                 p["evolucao_livre"] = ""
 
+ 
+
                 sync_evolucoes(p); salvar_dados(dados); st.rerun()
+
+ 
+
+ 
+
+ 
 
  
 
@@ -2028,59 +4056,115 @@ def tela_evolucoes(p, dados):
 
 def importar_pdf(p, dados):
 
+ 
+
     pid = p["id"]
+
+ 
 
     with st.expander("Extrair exames de um PDF", expanded=bool(st.session_state.get(f"draft_{pid}"))):
 
+ 
+
         arq = st.file_uploader("PDF", type=["pdf"], key=f"pdf_{pid}", label_visibility="collapsed")
+
+ 
 
         if arq and st.button("Processar PDF", key=f"bpdf_{pid}"):
 
+ 
+
             with st.spinner("Extraindo..."):
+
+ 
 
                 itens = extrair_exames_pdf(arq)
 
+ 
+
             st.session_state[f"draft_{pid}"] = itens
+
+ 
 
             if not itens:
 
+ 
+
                 st.warning("Nenhum exame foi reconhecido neste PDF.")
+
+ 
 
         if st.session_state.get(f"draft_{pid}"):
 
+ 
+
             st.caption("Confira valores e datas antes de salvar. Linhas sem data não são salvas.")
+
+ 
 
             df_ed = st.data_editor(pd.DataFrame(st.session_state[f"draft_{pid}"]), num_rows="dynamic", key=f"ed_{pid}")
 
+ 
+
             c1, c2 = st.columns(2)
+
+ 
 
             if c1.button("Salvar exames do PDF", key=f"spdf_{pid}"):
 
+ 
+
                 itens = df_ed.to_dict("records")
+
+ 
 
                 com_data = [x for x in itens if parse_dt(x.get("coletado_em"))]
 
+ 
+
                 n = adicionar_exames_dedup(p, com_data)
+
+ 
 
                 if salvar_dados(dados):
 
+ 
+
                     sem = [x for x in itens if not parse_dt(x.get("coletado_em"))]
+
+ 
 
                     if sem:
 
+ 
+
                         st.session_state[f"draft_{pid}"] = sem
+
+ 
 
                     else:
 
+ 
+
                         st.session_state.pop(f"draft_{pid}")
+
+ 
 
                     st.session_state["aviso"] = f"{n} exame(s) salvo(s). {len(sem)} sem data válida."
 
+ 
+
                     st.rerun()
+
+ 
 
             if c2.button("Descartar", key=f"xpdf_{pid}"):
 
+ 
+
                 st.session_state.pop(f"draft_{pid}")
+
+ 
 
                 st.rerun()
 
@@ -2088,113 +4172,231 @@ def importar_pdf(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def lancar_exames(p, dados):
+
+ 
 
     pid = p["id"]
 
+ 
+
     st.markdown("**Digitar exames** (clique no grupo para abrir; clique de novo para fechar)")
+
+ 
 
     cat = st.pills("Grupo", list(CATEGORIAS_EXAMES_LAB), key=f"grupo_{pid}", label_visibility="collapsed")
 
+ 
+
     if not cat:
+
+ 
 
         return
 
+ 
+
     itens = catalogo_cat(p, cat)
+
+ 
 
     sub, amostra = "", ""
 
+ 
+
     if cat == "Hemograma":
+
+ 
 
         sub = st.pills("Parte", list(SUBGRUPOS_HEMOGRAMA), default="Eritrograma", key=f"sub_{pid}") or "Eritrograma"
 
+ 
+
         extras = {x[0] for x in p.get("exames_custom_cat", {}).get(cat, [])}
+
+ 
 
         itens = [x for x in itens if x[0] in SUBGRUPOS_HEMOGRAMA[sub] or x[0] in extras]
 
+ 
+
     if cat == "Gasometria":
+
+ 
 
         amostra = st.radio("Amostra", ["arterial", "venosa"], horizontal=True, key=f"am_{pid}")
 
  
 
+ 
+
+ 
+
     with st.container(border=True):
+
+ 
 
         if itens:
 
+ 
+
             with st.form(f"lab_{pid}_{cat}_{sub}_{amostra}", clear_on_submit=True):
+
+ 
 
                 c1, c2 = st.columns(2)
 
+ 
+
                 dia = c1.date_input("Data da coleta", value=datetime.now(ZoneInfo("America/Bahia")).date(), format="DD/MM/YYYY")
+
+ 
 
                 hora = c2.time_input("Hora (opcional)", value=None)
 
+ 
+
                 base = pd.DataFrame({
+
+ 
 
                     "Exame": [x[0] for x in itens],
 
+ 
+
                     "Valor": pd.Series([None] * len(itens), dtype="float"),
+
+ 
 
                     "Unidade": [x[1] for x in itens],
 
+ 
+
                     "Referência": [f"{x[2]:g} a {x[3]:g}" if x[2] is not None and x[3] is not None else "" for x in itens],
+
+ 
 
                 })
 
+ 
+
                 tab = st.data_editor(
+
+ 
 
                     base, hide_index=True, disabled=["Exame", "Unidade", "Referência"], height="content",
 
+ 
+
                     column_config={"Valor": st.column_config.NumberColumn("Valor", format="%g")},
+
+ 
 
                 )
 
+ 
+
                 if st.form_submit_button("Salvar exames preenchidos", type="primary"):
+
+ 
 
                     quando = dia.strftime("%d/%m/%Y") + (hora.strftime(" %H:%M") if hora else "")
 
+ 
+
                     novos = [
+
+ 
 
                         {"categoria": cat, "amostra": amostra, "parametro": it[0], "valor": v, "unidade": it[1],
 
+ 
+
                          "ref_min": it[2], "ref_max": it[3], "coletado_em": quando, "revisado": True}
+
+ 
 
                         for it, v in zip(itens, tab["Valor"]) if pd.notna(v)
 
+ 
+
                     ]
+
+ 
 
                     if not novos:
 
+ 
+
                         st.warning("Preencha ao menos um valor.")
+
+ 
 
                     else:
 
+ 
+
                         n = adicionar_exames_dedup(p, novos)
+
+ 
 
                         if salvar_dados(dados):
 
+ 
+
                             st.session_state["aviso"] = f"{n} exame(s) salvo(s), {len(novos) - n} já existiam."
+
+ 
 
                             st.rerun()
 
+ 
+
         with st.popover("Incluir exame que não está na lista"):
+
+ 
 
             with st.form(f"novo_param_{pid}", clear_on_submit=True):
 
+ 
+
                 nome = st.text_input("Nome do exame")
+
+ 
 
                 un = st.text_input("Unidade")
 
+ 
+
                 r0 = st.number_input("Referência mínima", value=None)
+
+ 
 
                 r1 = st.number_input("Referência máxima", value=None)
 
+ 
+
                 if st.form_submit_button("Adicionar") and nome.strip():
+
+ 
 
                     p["exames_custom_cat"].setdefault(cat, []).append([nome.strip(), un.strip(), r0, r1])
 
+ 
+
                     salvar_dados(dados); st.rerun()
+
+ 
+
+ 
+
+ 
 
  
 
@@ -2202,89 +4404,179 @@ def lancar_exames(p, dados):
 
 def tela_exames(p, dados):
 
+ 
+
     pid = p["id"]
+
+ 
 
     if "aviso" in st.session_state:
 
+ 
+
         st.success(st.session_state.pop("aviso"))
 
+ 
+
     importar_pdf(p, dados)
+
+ 
 
     lancar_exames(p, dados)
 
  
 
+ 
+
+ 
+
     st.divider()
+
+ 
 
     st.subheader("Evolução dos exames")
 
+ 
+
     df = serie_exames(p)
+
+ 
 
     if df.empty:
 
+ 
+
         st.info("Ainda não há exames com data.")
+
+ 
 
     else:
 
+ 
+
         quadro = quadro_evolutivo(df)
 
+ 
+
         st.dataframe(quadro, hide_index=True, height="content")
+
+ 
 
         st.caption("Os valores de referência são genéricos: confira com os do laboratório.")
 
  
 
+ 
+
+ 
+
         com_serie = [e for e, s in df.groupby("exame", sort=False) if len(s) > 1]
+
+ 
 
         sel = st.multiselect("Curvas", list(df["exame"].unique()), default=com_serie[:6], key=f"curvas_{pid}")
 
+ 
+
         cols = st.columns(3)
+
+ 
 
         for i, nome in enumerate(sel):
 
+ 
+
             s = df[df["exame"] == nome]
+
+ 
 
             tend = quadro.loc[quadro["Exame"] == nome, "Tendência"].iloc[0]
 
+ 
+
             with cols[i % 3], st.container(border=True):
+
+ 
 
                 st.markdown(f"**{nome}**: {tend}")
 
+ 
+
                 grafico = alt.Chart(s[["_dt", "valor"]]).mark_line(point=True).encode(
+
+ 
 
                     x=alt.X("_dt:T", title=None, axis=alt.Axis(format="%d/%m", tickCount=4)),
 
+ 
+
                     y=alt.Y("valor:Q", title=None, scale=alt.Scale(zero=False)),
+
+ 
 
                     tooltip=[alt.Tooltip("_dt:T", title="Coleta", format="%d/%m/%Y %H:%M"), alt.Tooltip("valor:Q", title="Valor")],
 
+ 
+
                 ).properties(height=160)
+
+ 
 
                 st.altair_chart(grafico)
 
  
 
+ 
+
+ 
+
     regs = p.get("exames_registros", [])
+
+ 
 
     if regs:
 
+ 
+
         with st.expander("Corrigir ou apagar lançamentos"):
+
+ 
 
             ed = st.data_editor(
 
+ 
+
                 pd.DataFrame(regs), num_rows="dynamic", hide_index=True, key=f"corr_{pid}_{len(regs)}",
+
+ 
 
                 column_order=["coletado_em", "categoria", "amostra", "parametro", "valor", "unidade", "revisado", "alerta"],
 
+ 
+
             )
+
+ 
 
             if st.button("Salvar correções", key=f"bcorr_{pid}"):
 
+ 
+
                 novos = ed.astype(object).where(ed.notna(), None).to_dict("records")
+
+ 
 
                 p["exames_registros"] = [r for r in novos if r.get("parametro") and r.get("valor") is not None]
 
+ 
+
                 salvar_dados(dados); st.rerun()
+
+ 
+
+ 
+
+ 
 
  
 
@@ -2292,85 +4584,167 @@ def tela_exames(p, dados):
 
 def tela_prescricao(p, dados):
 
+ 
+
     pid = p["id"]
+
+ 
 
     importar_prescricao(p, dados)
 
+ 
+
     vazia = not texto_prescricao(p)
+
+ 
 
     editar = st.toggle("Editar prescrição", value=vazia, key=f"editar_{pid}")
 
+ 
+
     if editar:
+
+ 
 
         with st.form(f"presc_{pid}"):
 
+ 
+
             novos = {}
+
+ 
 
             for k, tit in CATEGORIAS_PRESCRICAO_PADRAO:
 
+ 
+
                 linhas = p.get(k, [])
+
+ 
 
                 novos[k] = st.text_area(tit, value="\n".join(linhas), height=max(80, 28 * len(linhas) + 40))
 
+ 
+
             if st.form_submit_button("Salvar prescrição", type="primary"):
+
+ 
 
                 for k, txt in novos.items():
 
+ 
+
                     p[k] = [x.strip() for x in txt.splitlines() if x.strip()]
 
+ 
+
                 if salvar_dados(dados):
+
+ 
 
                     st.success("Prescrição salva. Desligue 'Editar prescrição' para ver a versão final.")
 
  
 
+ 
+
+ 
+
     aberta = st.toggle("Mostrar prescrição final", value=True, key=f"ver_presc_{pid}")
+
+ 
 
     if aberta and not editar:
 
+ 
+
         with st.container(border=True, height=420):
+
+ 
 
             if vazia:
 
+ 
+
                 st.caption("Prescrição vazia.")
+
+ 
 
             for k, tit in CATEGORIAS_PRESCRICAO_PADRAO:
 
+ 
+
                 if p.get(k):
+
+ 
 
                     st.markdown(f"**{tit}**\n" + "\n".join(f"- {x}" for x in p[k]))
 
  
 
+ 
+
+ 
+
     st.divider()
+
+ 
 
     st.subheader("Análise")
 
+ 
+
     mostrar = st.toggle("Mostrar análise", value=True, key=f"ver_an_{pid}")
+
+ 
 
     abas = st.tabs([v[1] for v in MODELOS_ANALISE.values()])
 
+ 
+
     for aba, (tipo, (chave, titulo, _)) in zip(abas, MODELOS_ANALISE.items()):
+
+ 
 
         with aba:
 
+ 
+
             if st.button(f"Gerar {titulo.lower()}", key=f"g_{tipo}_{pid}", disabled=vazia):
 
+ 
+
                 with st.container(border=True, height=520):
+
+ 
 
                     with st.spinner("Analisando..."):
 
+ 
+
                         pronto = gerar_analise(p, dados, tipo)
+
+ 
 
                 if pronto:
 
+ 
+
                     salvar_dados(dados); st.rerun()
+
+ 
 
             if mostrar and p.get(chave):
 
+ 
+
                 with st.container(border=True, height=520):
 
+ 
+
                     st.markdown(p[chave])
+
+ 
 
     st.caption("Texto gerado por IA: confira doses e interações em bula ou protocolo.")
 
@@ -2378,21 +4752,43 @@ def tela_prescricao(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def tela_soap(p, dados):
+
+ 
 
     pid = p["id"]
 
+ 
+
     if st.button("Gerar SOAP", key=f"soap_{pid}"):
+
+ 
 
         with st.spinner("Gerando..."):
 
+ 
+
             if gerar_soap(p, dados):
+
+ 
 
                 salvar_dados(dados); st.rerun()
 
+ 
+
     if p.get("resumo_soap"):
 
+ 
+
         with st.container(border=True):
+
+ 
 
             st.markdown(p["resumo_soap"])
 
@@ -2400,35 +4796,75 @@ def tela_soap(p, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def tela_fotos(p, dados):
+
+ 
 
     pid = p["id"]
 
+ 
+
     with st.form(f"fotos_{pid}", clear_on_submit=True):
+
+ 
 
         ups = st.file_uploader("Fotos", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
 
+ 
+
         if st.form_submit_button("Enviar fotos") and ups:
+
+ 
 
             for f in ups:
 
+ 
+
                 c = upload_foto(f, pid)
+
+ 
 
                 if c:
 
+ 
+
                     p["fotos"].append(c)
+
+ 
 
             salvar_dados(dados); st.rerun()
 
+ 
+
     cols = st.columns(3)
+
+ 
 
     for i, c in enumerate(p.get("fotos", [])):
 
+ 
+
         u = url_foto(c)
+
+ 
 
         if u:
 
+ 
+
             cols[i % 3].image(u)
+
+ 
+
+ 
+
+ 
 
  
 
@@ -2438,7 +4874,13 @@ def tela_fotos(p, dados):
 
  
 
+ 
+
+ 
+
 def hoje():
+
+ 
 
     return datetime.now(ZoneInfo("America/Bahia")).date()
 
@@ -2446,23 +4888,47 @@ def hoje():
 
  
 
+ 
+
+ 
+
+ 
+
 def baixar_fotos(caminhos):
+
+ 
 
     partes = []
 
+ 
+
     for c in caminhos:
+
+ 
 
         try:
 
+ 
+
             raw = supabase.storage.from_(BUCKET_FOTOS).download(c)
+
+ 
 
             tipo = "image/png" if c.lower().endswith(".png") else "image/jpeg"
 
+ 
+
             partes.append(types.Part.from_bytes(data=raw, mime_type=tipo))
+
+ 
 
         except Exception as e:
 
+ 
+
             st.warning(f"Não consegui abrir uma foto: {e}")
+
+ 
 
     return partes
 
@@ -2470,53 +4936,107 @@ def baixar_fotos(caminhos):
 
  
 
+ 
+
+ 
+
+ 
+
 def gerar_comentario(q, dados):
+
+ 
 
     areas = ", ".join(CRONOGRAMA)
 
+ 
+
     consulta = f"{q.get('enunciado','')} {q.get('gabarito','')}"
+
+ 
 
     prompt = (
 
+ 
+
         "Você é preceptor de prova de residência médica. A primeira linha da resposta deve ser exatamente "
+
+ 
 
         f"'TEMA: área | assunto', com a área escolhida entre: {areas}.\n"
 
+ 
+
         "Depois, de forma muito didática, com frases curtas:\n"
+
+ 
 
         "### Gabarito comentado\n(por que a resposta correta está certa; comente as alternativas, se houver)\n"
 
+ 
+
         "### Onde eu errei\n(por que a resposta que marquei não serve e que raciocínio leva a confundir)\n"
+
+ 
 
         "### Fisiopatologia passo a passo\n(do mecanismo até o achado da questão)\n"
 
+ 
+
         "### Para guardar\n(até 3 tópicos e um mnemônico, se ajudar)\n"
+
+ 
 
         "Use as fotos, se houver. Se o gabarito informado parecer errado ou a questão estiver incompleta, avise logo no início.\n"
 
+ 
+
         f"{REGRAS_IA}\n\nEnunciado: {q.get('enunciado','')}\nResposta correta: {q.get('gabarito','')}\n"
+
+ 
 
         f"Resposta que marquei: {q.get('marcada','') or 'não informada'}" + contexto_fontes(dados, consulta)
 
+ 
+
     )
+
+ 
 
     res = escrever_gemini(prompt, baixar_fotos(q.get("fotos", [])))
 
+ 
+
     if not res:
+
+ 
 
         return False
 
+ 
+
     m = re.match(r"^\W*TEMA:\s*([^|\n]+)\|([^\n]+)\n?", res)
+
+ 
 
     if m:
 
+ 
+
         q["area"] = q.get("area") or m.group(1).strip(" *")
+
+ 
 
         q["tema"] = q.get("tema") or m.group(2).strip(" *")
 
+ 
+
         res = res[m.end():].strip()
 
+ 
+
     q["comentario"] = res
+
+ 
 
     return True
 
@@ -2524,175 +5044,355 @@ def gerar_comentario(q, dados):
 
  
 
+ 
+
+ 
+
+ 
+
 def tela_questoes(dados):
 
+ 
+
     questoes = dados["caderno_erros"]
+
+ 
 
     provas = sorted({x["titulo"] for x in dados["registro_provas"]} | {q["prova"] for q in questoes if q.get("prova")})
 
  
 
+ 
+
+ 
+
     with st.expander("+ Nova questão"):
+
+ 
 
         with st.form("nova_questao", clear_on_submit=True):
 
+ 
+
             enunciado = st.text_area("Enunciado (com as alternativas)", height=180)
 
+ 
+
             c1, c2 = st.columns(2)
+
+ 
 
             correta = c1.text_input("Resposta correta")
 
+ 
+
             marcada = c2.text_input("Resposta que marquei")
+
+ 
 
             fotos = st.file_uploader("Fotos da questão (se houver)", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
 
+ 
+
             c1, c2 = st.columns(2)
+
+ 
 
             origem = c1.selectbox("Origem", ["Questões avulsas"] + provas)
 
+ 
+
             nova_prova = c2.text_input("Ou escreva o nome de uma prova nova")
+
+ 
 
             if st.form_submit_button("Salvar e gerar revisão", type="primary"):
 
+ 
+
                 if not (enunciado.strip() or fotos) or not correta.strip():
+
+ 
 
                     st.warning("Preencha o enunciado (ou envie a foto) e a resposta correta.")
 
+ 
+
                 else:
+
+ 
 
                     qid = f"q_{int(time.time()*1000)}"
 
+ 
+
                     enviadas = [c for c in (upload_foto(f, f"erros/{qid}") for f in fotos or []) if c]
+
+ 
 
                     prova = nova_prova.strip() or ("" if origem == "Questões avulsas" else origem)
 
+ 
+
                     questoes.append({"id": qid, "enunciado": enunciado.strip(), "gabarito": correta.strip(),
+
+ 
 
                                      "marcada": marcada.strip(), "fotos": enviadas, "prova": prova,
 
+ 
+
                                      "criada_em": hoje().isoformat()})
+
+ 
 
                     if salvar_dados(dados):
 
+ 
+
                         st.session_state["gerar_q"] = qid
+
+ 
 
                         st.rerun()
 
  
 
+ 
+
+ 
+
     novo_id = st.session_state.pop("gerar_q", None)
+
+ 
 
     nova = next((q for q in questoes if q["id"] == novo_id), None)
 
+ 
+
     if nova:
+
+ 
 
         with st.container(border=True):
 
+ 
+
             st.markdown("**Revisão da questão que você acabou de salvar**")
 
+ 
+
             if gerar_comentario(nova, dados):
+
+ 
 
                 salvar_dados(dados)
 
  
 
+ 
+
+ 
+
     if not questoes:
+
+ 
 
         st.info("Nenhuma questão salva ainda.")
 
+ 
+
         return
+
+ 
 
     modo = st.radio("Agrupar por", ["Tema", "Prova"], horizontal=True)
 
+ 
+
     grupos = {}
+
+ 
 
     for q in questoes:
 
+ 
+
         chave = (q.get("area") or "Sem tema (gere a revisão)") if modo == "Tema" else (q.get("prova") or "Questões avulsas")
+
+ 
 
         grupos.setdefault(chave, []).append(q)
 
+ 
+
     grupo = st.pills("Grupo", sorted(grupos), format_func=lambda g: f"{g} ({len(grupos[g])})", key=f"grupo_q_{modo}", label_visibility="collapsed")
+
+ 
 
     if not grupo:
 
+ 
+
         st.caption("Clique em um grupo para ver as questões.")
+
+ 
 
         return
 
+ 
+
     for q in sorted(grupos.get(grupo, []), key=lambda q: q.get("tema", "")):
+
+ 
 
         qid = q["id"]
 
+ 
+
         rotulo = q.get("tema") or q.get("enunciado", "")[:70] or "Questão com foto"
+
+ 
 
         with st.expander(rotulo):
 
+ 
+
             st.write(q.get("enunciado", ""))
+
+ 
 
             for c in q.get("fotos", []):
 
+ 
+
                 u = url_foto(c)
+
+ 
 
                 if u:
 
+ 
+
                     st.image(u, width=500)
+
+ 
 
             st.markdown(f"**Resposta correta:** {q.get('gabarito','')}")
 
+ 
+
             st.markdown(f"**Marquei:** {q.get('marcada') or 'não informada'}")
+
+ 
 
             if q.get("comentario"):
 
+ 
+
                 st.markdown(q["comentario"])
+
+ 
 
             else:
 
+ 
+
                 if q.get("revisao"):
+
+ 
 
                     st.markdown(f"**Anotação antiga:** {q['revisao']}")
 
+ 
+
                 if q.get("flashcard"):
+
+ 
 
                     st.markdown(f'<div class="fc-box">{flashcard_html(q["flashcard"])}</div>', unsafe_allow_html=True)
 
+ 
+
             if st.button("Gerar revisão de novo" if q.get("comentario") else "Gerar revisão", key=f"gq_{qid}"):
+
+ 
 
                 if gerar_comentario(q, dados):
 
+ 
+
                     salvar_dados(dados); st.rerun()
+
+ 
 
             if st.toggle("Editar ou excluir", key=f"edq_{qid}"):
 
+ 
+
                 with st.form(f"form_{qid}"):
+
+ 
 
                     en = st.text_area("Enunciado", value=q.get("enunciado", ""), height=160)
 
+ 
+
                     co = st.text_input("Resposta correta", value=q.get("gabarito", ""))
+
+ 
 
                     ma = st.text_input("Resposta que marquei", value=q.get("marcada", ""))
 
+ 
+
                     ar = st.text_input("Área", value=q.get("area", ""))
+
+ 
 
                     te = st.text_input("Tema", value=q.get("tema", ""))
 
+ 
+
                     pr = st.text_input("Prova (vazio = avulsa)", value=q.get("prova", ""))
+
+ 
 
                     mais = st.file_uploader("Acrescentar fotos", type=["png", "jpg", "jpeg"], accept_multiple_files=True)
 
+ 
+
                     if st.form_submit_button("Salvar alterações"):
+
+ 
 
                         q.update(enunciado=en.strip(), gabarito=co.strip(), marcada=ma.strip(), area=ar.strip(), tema=te.strip(), prova=pr.strip())
 
+ 
+
                         q.setdefault("fotos", []).extend(c for c in (upload_foto(f, f"erros/{qid}") for f in mais or []) if c)
+
+ 
 
                         salvar_dados(dados); st.rerun()
 
+ 
+
                 if st.checkbox("Quero excluir esta questão", key=f"xq_{qid}") and st.button("Excluir", key=f"dq_{qid}"):
+
+ 
 
                     dados["caderno_erros"] = [x for x in questoes if x is not q]
 
+ 
+
                     salvar_dados(dados); st.rerun()
+
+ 
+
+ 
+
+ 
 
  
 
@@ -2702,7 +5402,13 @@ def tela_questoes(dados):
 
  
 
+ 
+
+ 
+
 INTERVALOS = {"Fácil": 30, "Médio": 15, "Difícil": 7}
+
+ 
 
 TOTAL_REVISOES = 20
 
@@ -2710,21 +5416,43 @@ TOTAL_REVISOES = 20
 
  
 
+ 
+
+ 
+
+ 
+
 def datas_revisao(reg):
+
+ 
 
     """(data, feita) das 20 revisões. As pendentes contam a partir da última revisão registrada."""
 
+ 
+
     feitas = [date.fromisoformat(d) for d in reg.get("revisoes", [])]
+
+ 
 
     saida = [(d, True) for d in feitas]
 
+ 
+
     passo = INTERVALOS.get(reg.get("dificuldade"))
+
+ 
 
     base = feitas[-1] if feitas else (date.fromisoformat(reg["vi_em"]) if reg.get("vi_em") else None)
 
+ 
+
     if passo and base and reg.get("vi_em"):
 
+ 
+
         saida += [(base + timedelta(days=passo * k), False) for k in range(1, TOTAL_REVISOES - len(feitas) + 1)]
+
+ 
 
     return saida
 
@@ -2732,9 +5460,19 @@ def datas_revisao(reg):
 
  
 
+ 
+
+ 
+
+ 
+
 def dias_sem_ver(reg):
 
+ 
+
     datas = [d for d in [reg.get("vi_em"), reg.get("li_em"), *reg.get("revisoes", [])] if d]
+
+ 
 
     return (hoje() - date.fromisoformat(max(datas))).days if datas else None
 
@@ -2742,17 +5480,35 @@ def dias_sem_ver(reg):
 
  
 
+ 
+
+ 
+
+ 
+
 def datas_agenda(reg):
+
+ 
 
     """Datas futuras para o Google Agenda; se estiver atrasado, recomeça de hoje."""
 
+ 
+
     pendentes = [d for d, feita in datas_revisao(reg) if not feita]
+
+ 
 
     if pendentes and pendentes[0] < hoje():
 
+ 
+
         atraso = hoje() - pendentes[0]
 
+ 
+
         pendentes = [d + atraso for d in pendentes]
+
+ 
 
     return pendentes
 
@@ -2760,23 +5516,47 @@ def datas_agenda(reg):
 
  
 
+ 
+
+ 
+
+ 
+
 def link_google_agenda(titulo, reg):
+
+ 
 
     datas = datas_agenda(reg)
 
+ 
+
     if not datas:
+
+ 
 
         return None
 
+ 
+
     passo = INTERVALOS[reg["dificuldade"]]
+
+ 
 
     return "https://calendar.google.com/calendar/render?" + urlencode({
 
+ 
+
         "action": "TEMPLATE", "text": f"Revisar: {titulo}",
+
+ 
 
         "dates": f"{datas[0]:%Y%m%d}/{datas[0] + timedelta(days=1):%Y%m%d}",
 
+ 
+
         "recur": f"RRULE:FREQ=DAILY;INTERVAL={passo};COUNT={len(datas)}",
+
+ 
 
     })
 
@@ -2784,21 +5564,43 @@ def link_google_agenda(titulo, reg):
 
  
 
+ 
+
+ 
+
+ 
+
 def arquivo_agenda(itens):
+
+ 
 
     linhas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Caderno Clinico//PT"]
 
+ 
+
     for chave, titulo, reg in itens:
+
+ 
 
         for n, d in enumerate(datas_agenda(reg), start=len(reg.get("revisoes", [])) + 1):
 
+ 
+
             nome = f"Revisão {n}: {titulo}".replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
+
+ 
 
             linhas += ["BEGIN:VEVENT", f"UID:{uuid5(NAMESPACE_URL, chave + str(n))}@caderno",
 
+ 
+
                        f"DTSTAMP:{datetime.utcnow():%Y%m%dT%H%M%SZ}", f"DTSTART;VALUE=DATE:{d:%Y%m%d}",
 
+ 
+
                        f"DTEND;VALUE=DATE:{d + timedelta(days=1):%Y%m%d}", f"SUMMARY:{nome}", "END:VEVENT"]
+
+ 
 
     return "\r\n".join(linhas + ["END:VCALENDAR"])
 
@@ -2806,51 +5608,101 @@ def arquivo_agenda(itens):
 
  
 
+ 
+
+ 
+
+ 
+
 def separar_assuntos_compostos(nome):
+
+ 
 
     """Separa assuntos agrupados por barra, sem quebrar barras dentro de parênteses."""
 
+ 
+
     texto = str(nome).strip()
+
+ 
 
     partes, atual, profundidade = [], [], 0
 
+ 
+
     i = 0
+
+ 
 
     while i < len(texto):
 
+ 
+
         caractere = texto[i]
+
+ 
 
         if caractere == "(":
 
+ 
+
             profundidade += 1
+
+ 
 
         elif caractere == ")":
 
+ 
+
             profundidade = max(0, profundidade - 1)
+
+ 
 
         if caractere == "/" and profundidade == 0 and i > 0 and i + 1 < len(texto) \
 
                 and texto[i - 1].isspace() and texto[i + 1].isspace():
 
+ 
+
             parte = "".join(atual).strip(" .")
+
+ 
 
             if parte:
 
+ 
+
                 partes.append(parte)
+
+ 
 
             atual = []
 
+ 
+
         else:
+
+ 
 
             atual.append(caractere)
 
+ 
+
         i += 1
+
+ 
 
     parte = "".join(atual).strip(" .")
 
+ 
+
     if parte:
 
+ 
+
         partes.append(parte)
+
+ 
 
     return partes or [texto]
 
@@ -2858,157 +5710,315 @@ def separar_assuntos_compostos(nome):
 
  
 
+ 
+
+ 
+
+ 
+
 def cartao_assunto(dados, chave, bloco, nome, aulas):
+
+ 
 
     reg = dados["cronograma"].get(chave, {})
 
+ 
+
     with st.container(border=True):
+
+ 
 
         st.markdown(f"**{nome}** ({bloco})")
 
+ 
+
         c1, c2, c3 = st.columns(3)
+
+ 
 
         vi = c1.checkbox("Vi o conteúdo e fiz o resumo", value=bool(reg.get("vi_em")), key=f"vi_{chave}")
 
+ 
+
         li = c2.checkbox("Li o resumo", value=bool(reg.get("li_em")), key=f"li_{chave}")
+
+ 
 
         opcoes = list(INTERVALOS)
 
+ 
+
         dif = c3.radio("Achei o assunto", opcoes, horizontal=True, key=f"dif_{chave}",
+
+ 
 
                        index=opcoes.index(reg["dificuldade"]) if reg.get("dificuldade") in opcoes else None)
 
+ 
+
         vi_em = None
+
+ 
 
         if vi:
 
+ 
+
             vi_em = st.date_input("Dia em que vi", value=date.fromisoformat(reg["vi_em"]) if reg.get("vi_em") else hoje(),
+
+ 
 
                                   format="DD/MM/YYYY", key=f"dvi_{chave}")
 
+ 
+
         novo = {**reg, "vi_em": vi_em.isoformat() if vi_em else None,
+
+ 
 
                 "li_em": (reg.get("li_em") or hoje().isoformat()) if li else None, "dificuldade": dif}
 
+ 
+
         if novo != reg and (vi or li or dif or reg):
+
+ 
 
             dados["cronograma"][chave] = novo
 
+ 
+
             salvar_dados(dados); st.rerun()
+
+ 
+
+ 
 
  
 
         datas = datas_revisao(reg)
 
+ 
+
         if datas:
+
+ 
 
             st.markdown("  |  ".join(f"**R{i}** {d:%d/%m/%y}{' ✓' if feita else ''}" for i, (d, feita) in enumerate(datas, 1)))
 
+ 
+
         else:
+
+ 
 
             st.caption("Marque que viu o conteúdo e escolha a dificuldade para criar as datas de revisão.")
 
  
 
+ 
+
+ 
+
         # Registro manual apenas no cartão do assunto; as tabelas são consolidadas automaticamente.
+
+ 
 
         feitas = reg.get("revisoes", [])
 
+ 
+
         desempenho = reg.get("desempenho_revisoes", {})
+
+ 
 
         if feitas:
 
+ 
+
             with st.expander("Registrar questões desta revisão"):
+
+ 
 
                 with st.form(f"desempenho_{chave}"):
 
+ 
+
                     novos_desempenhos = dict(desempenho) if isinstance(desempenho, dict) else {}
+
+ 
 
                     for n, (data_rev, feita) in enumerate(datas, 1):
 
+ 
+
                         if not feita:
+
+ 
 
                             continue
 
+ 
+
                         anterior = novos_desempenhos.get(str(n), {})
+
+ 
 
                         st.markdown(f"**R{n} · {data_rev:%d/%m/%Y}**")
 
+ 
+
                         qcol, ecol, pcol = st.columns([1, 1, 1])
+
+ 
 
                         acertos_q = qcol.number_input(
 
+ 
+
                             "Acertos", min_value=0, step=1,
+
+ 
 
                             value=int(anterior.get("acertos", 0) or 0),
 
+ 
+
                             key=f"acertos_{chave}_{n}"
 
+ 
+
                         )
+
+ 
 
                         erros_q = ecol.number_input(
 
+ 
+
                             "Erros", min_value=0, step=1,
+
+ 
 
                             value=int(anterior.get("erros", max(int(anterior.get("questoes", 0) or 0) - int(anterior.get("acertos", 0) or 0), 0)) or 0),
 
+ 
+
                             key=f"erros_{chave}_{n}"
+
+ 
 
                         )
 
+ 
+
                         total_q = int(acertos_q) + int(erros_q)
+
+ 
 
                         percentual_q = (int(acertos_q) / total_q * 100) if total_q else 0
 
+ 
+
                         pcol.caption(f"Total: {total_q} · Acertos: {percentual_q:.1f}%")
+
+ 
 
                         novos_desempenhos[str(n)] = {
 
+ 
+
                             "questoes": total_q, "acertos": int(acertos_q),
+
+ 
 
                             "erros": int(erros_q), "percentual": round(percentual_q, 1)
 
+ 
+
                         }
+
+ 
 
                     if st.form_submit_button("Salvar desempenho"):
 
+ 
+
                         reg["desempenho_revisoes"] = novos_desempenhos
+
+ 
 
                         salvar_dados(dados)
 
+ 
+
                         st.success("Desempenho salvo e tabelas atualizadas.")
+
+ 
 
                         st.rerun()
 
  
 
+ 
+
+ 
+
         c1, c2, c3 = st.columns(3)
+
+ 
 
         if c1.button("Revisei hoje", key=f"rev_{chave}", type="primary",
 
+ 
+
                      disabled=not datas or len(feitas) >= TOTAL_REVISOES or hoje().isoformat() in feitas):
+
+ 
 
             reg["revisoes"] = feitas + [hoje().isoformat()]
 
+ 
+
             salvar_dados(dados); st.rerun()
+
+ 
 
         if c2.button("Desfazer última revisão", key=f"des_{chave}", disabled=not feitas):
 
+ 
+
             reg["revisoes"] = feitas[:-1]
+
+ 
 
             if isinstance(reg.get("desempenho_revisoes"), dict):
 
+ 
+
                 reg["desempenho_revisoes"].pop(str(len(feitas)), None)
+
+ 
 
             salvar_dados(dados); st.rerun()
 
+ 
+
         link = link_google_agenda(nome, reg)
+
+ 
 
         if link:
 
+ 
+
             c3.link_button("Pôr no Google Agenda", link)
 
+ 
+
         if st.toggle(f"Ver as {len(aulas)} aulas", key=f"aulas_{chave}"):
+
+ 
 
             st.markdown("\n".join(f"- {a}" for a in aulas))
 
@@ -3016,311 +6026,623 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
 
  
 
+ 
+
+ 
+
+ 
+
 def tela_cronograma(dados):
+
+ 
 
     registros = dados["cronograma"]
 
+ 
+
     todos = {}
+
+ 
 
     for area_nome, itens in CRONOGRAMA.items():
 
+ 
+
         for bloco_nome, assunto_original, aulas_item in itens:
+
+ 
 
             for assunto_individual in separar_assuntos_compostos(assunto_original):
 
+ 
+
                 chave_item = f"{bloco_nome}|{assunto_individual}"
+
+ 
 
                 # Se houver assuntos agrupados, cada um passa a ter acompanhamento próprio.
 
+ 
+
                 todos[chave_item] = (area_nome, bloco_nome, assunto_individual, aulas_item)
 
+ 
+
     vistos = sum(1 for k in todos if registros.get(k, {}).get("vi_em"))
+
+ 
 
     st.progress(vistos / len(todos), text=f"{vistos} de {len(todos)} assuntos vistos")
 
  
 
+ 
+
+ 
+
     vencidas = []
+
+ 
 
     for k, reg in registros.items():
 
+ 
+
         pend = [d for d, feita in datas_revisao(reg) if not feita]
+
+ 
 
         if k in todos and pend and pend[0] <= hoje():
 
+ 
+
             vencidas.append((pend[0], k))
+
+ 
 
     with st.expander(f"Para revisar hoje ({len(vencidas)})", expanded=bool(vencidas)):
 
+ 
+
         for d, k in sorted(vencidas):
+
+ 
 
             area, bloco, nome, _ = todos[k]
 
+ 
+
             st.button(f"{area}: {nome} (desde {d:%d/%m})", key=f"hoje_{k}",
+
+ 
 
                       on_click=lambda a=area, c=k: st.session_state.update(area_crono=a, assunto_aberto=c))
 
+ 
+
     com_datas = [(k, todos[k][2], r) for k, r in registros.items() if k in todos and datas_agenda(r)]
+
+ 
 
     if com_datas:
 
+ 
+
         st.download_button("Baixar todas as revisões para o Google Agenda (.ics)", arquivo_agenda(com_datas),
+
+ 
 
                            file_name="revisoes.ics", mime="text/calendar")
 
  
 
+ 
+
+ 
+
     area = st.pills("Área", list(CRONOGRAMA), key="area_crono")
+
+ 
 
     if not area:
 
+ 
+
         st.caption("Escolha uma área.")
+
+ 
 
         return
 
+ 
+
     st.markdown("""<style>
+
+ 
 
     .st-key-seletor_assuntos .stButton > button {
 
+ 
+
         white-space: pre-line;
+
+ 
 
         overflow-wrap: anywhere;
 
+ 
+
         text-align: left;
+
+ 
 
         justify-content: flex-start;
 
+ 
+
         align-items: center;
+
+ 
 
         min-height: 3.4rem;
 
+ 
+
         height: auto;
+
+ 
 
         line-height: 1.25;
 
+ 
+
         padding: 0.55rem 0.7rem;
+
+ 
 
     }
 
+ 
+
     </style>""", unsafe_allow_html=True)
+
+ 
 
     itens_area = [(bloco, nome, aulas) for _, (a, bloco, nome, aulas) in todos.items() if a == area]
 
+ 
+
     with st.container(key="seletor_assuntos"):
+
+ 
 
         cols = st.columns(3)
 
+ 
+
         for i, (bloco, nome, _) in enumerate(itens_area):
+
+ 
 
             k = f"{bloco}|{nome}"
 
+ 
+
             marca = "✓ " if registros.get(k, {}).get("vi_em") else ""
+
+ 
 
             separador = " ·\n" if len(f"{bloco} · {nome}") > 34 else " · "
 
+ 
+
             cols[i % 3].button(f"{marca}{bloco}{separador}{nome}", key=f"as_{k}",
+
+ 
 
                                on_click=lambda c=k: st.session_state.update(assunto_aberto=c))
 
+ 
+
     aberto = st.session_state.get("assunto_aberto")
 
+ 
+
     if aberto in todos and todos[aberto][0] == area:
+
+ 
 
         cartao_assunto(dados, aberto, *todos[aberto][1:])
 
  
 
+ 
+
+ 
+
     st.subheader(f"Tabela de {area}")
+
+ 
 
     st.caption("Acompanhamento do conteúdo e das datas das revisões.")
 
  
 
+ 
+
+ 
+
     # Tabela principal: acompanhamento do estudo e das 20 revisões.
+
+ 
 
     linhas_assuntos = []
 
+ 
+
     for bloco, nome, _ in itens_area:
+
+ 
 
         reg = registros.get(f"{bloco}|{nome}", {})
 
+ 
+
         datas = datas_revisao(reg)
+
+ 
 
         linha = {
 
+ 
+
             "Assunto": f"{bloco} · {nome}",
+
+ 
 
             "Vi e resumi": bool(reg.get("vi_em")),
 
+ 
+
             "Li o resumo": bool(reg.get("li_em")),
+
+ 
 
             "Dificuldade": reg.get("dificuldade") or "—",
 
+ 
+
         }
+
+ 
 
         for n in range(1, TOTAL_REVISOES + 1):
 
+ 
+
             linha[f"R{n}"] = (
+
+ 
 
                 f"{datas[n-1][0]:%d/%m/%y}{' ✓' if datas[n-1][1] else ''}"
 
+ 
+
                 if n <= len(datas) else ""
 
+ 
+
             )
+
+ 
 
         linhas_assuntos.append(linha)
 
  
 
+ 
+
+ 
+
     config_assuntos = {
+
+ 
 
         "Assunto": st.column_config.TextColumn("Assunto", width="large"),
 
+ 
+
         "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
+
+ 
 
         "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
 
+ 
+
         "Dificuldade": st.column_config.TextColumn("Dificuldade", width="small"),
+
+ 
 
     }
 
+ 
+
     for n in range(1, TOTAL_REVISOES + 1):
+
+ 
 
         config_assuntos[f"R{n}"] = st.column_config.TextColumn(f"R{n}", width="small")
 
+ 
+
     st.dataframe(
+
+ 
 
         pd.DataFrame(linhas_assuntos),
 
+ 
+
         hide_index=True,
+
+ 
 
         height="content",
 
+ 
+
         width="stretch",
 
+ 
+
         column_config=config_assuntos,
+
+ 
 
     )
 
  
 
+ 
+
+ 
+
     # Tabela independente: desempenho nas questões de cada revisão.
+
+ 
 
     st.subheader("Desempenho nas questões")
 
+ 
+
     st.caption("Os dados aparecem aqui depois de serem registrados no cartão de cada assunto.")
+
+ 
 
     linhas_questoes = []
 
+ 
+
     for bloco, nome, _ in itens_area:
+
+ 
 
         reg = registros.get(f"{bloco}|{nome}", {})
 
+ 
+
         desempenho = reg.get("desempenho_revisoes", {})
+
+ 
 
         if not isinstance(desempenho, dict):
 
+ 
+
             continue
+
+ 
 
         for n in range(1, TOTAL_REVISOES + 1):
 
+ 
+
             item = desempenho.get(str(n))
+
+ 
 
             if not isinstance(item, dict):
 
+ 
+
                 continue
+
+ 
 
             total_q = int(item.get("questoes", 0) or 0)
 
+ 
+
             acertos_q = int(item.get("acertos", 0) or 0)
+
+ 
 
             erros_q = max(total_q - acertos_q, 0)
 
+ 
+
             percentual_q = (acertos_q / total_q * 100) if total_q else 0
+
+ 
 
             linhas_questoes.append({
 
+ 
+
                 "Assunto": f"{bloco} · {nome}",
+
+ 
 
                 "Revisão": f"R{n}",
 
+ 
+
                 "Questões": total_q,
+
+ 
 
                 "Acertos": acertos_q,
 
+ 
+
                 "Erros": erros_q,
 
+ 
+
                 "Acertos (%)": f"{percentual_q:.1f}%" if total_q else "—",
+
+ 
 
             })
 
  
 
+ 
+
+ 
+
     total_questoes_area = sum(int(item.get("questoes", 0) or 0)
+
+ 
 
                               for bloco, nome, _ in itens_area
 
+ 
+
                               for item in (registros.get(f"{bloco}|{nome}", {}).get("desempenho_revisoes", {}) or {}).values()
+
+ 
 
                               if isinstance(item, dict))
 
+ 
+
     total_acertos_area = sum(int(item.get("acertos", 0) or 0)
+
+ 
 
                              for bloco, nome, _ in itens_area
 
+ 
+
                              for item in (registros.get(f"{bloco}|{nome}", {}).get("desempenho_revisoes", {}) or {}).values()
+
+ 
 
                              if isinstance(item, dict))
 
+ 
+
     total_erros_area = max(total_questoes_area - total_acertos_area, 0)
+
+ 
 
     pct_area = (total_acertos_area / total_questoes_area * 100) if total_questoes_area else 0
 
+ 
+
     m1, m2, m3, m4 = st.columns(4)
+
+ 
 
     m1.metric("Questões feitas", total_questoes_area)
 
+ 
+
     m2.metric("Acertos", total_acertos_area)
 
+ 
+
     m3.metric("Erros", total_erros_area)
+
+ 
 
     m4.metric("Taxa de acerto", f"{pct_area:.1f}%" if total_questoes_area else "—")
 
  
 
+ 
+
+ 
+
     if linhas_questoes:
+
+ 
 
         config_questoes = {
 
+ 
+
             "Assunto": st.column_config.TextColumn("Assunto", width="large"),
+
+ 
 
             "Revisão": st.column_config.TextColumn("Revisão", width="small"),
 
+ 
+
             "Questões": st.column_config.NumberColumn("Questões", width="small", format="%d"),
+
+ 
 
             "Acertos": st.column_config.NumberColumn("Acertos", width="small", format="%d"),
 
+ 
+
             "Erros": st.column_config.NumberColumn("Erros", width="small", format="%d"),
+
+ 
 
             "Acertos (%)": st.column_config.TextColumn("Acertos (%)", width="small"),
 
+ 
+
         }
+
+ 
 
         st.dataframe(
 
+ 
+
             pd.DataFrame(linhas_questoes),
+
+ 
 
             hide_index=True,
 
+ 
+
             height="content",
+
+ 
 
             width="stretch",
 
+ 
+
             column_config=config_questoes,
+
+ 
 
         )
 
+ 
+
     else:
+
+ 
 
         st.info("Nenhuma questão contabilizada ainda. Registre acertos e erros no cartão do assunto após resolver questões em outra plataforma; esta tabela será atualizada automaticamente.")
 
@@ -3330,19 +6652,45 @@ def tela_cronograma(dados):
 
  
 
+ 
+
+ 
+
+ 
+
+ 
+
 def tela_caderno(dados):
+
+ 
 
     parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma"], default="Questões erradas",
 
+ 
+
                                  key="parte_caderno", label_visibility="collapsed")
+
+ 
 
     if parte == "Meu cronograma":
 
+ 
+
         tela_cronograma(dados)
+
+ 
 
     else:
 
+ 
+
         tela_questoes(dados)
+
+ 
+
+ 
+
+ 
 
  
 
@@ -3352,9 +6700,17 @@ def tela_caderno(dados):
 
  
 
+ 
+
+ 
+
 dados = carregar_dados()
 
+ 
+
 ano_sel = rod_sel = sub_sel = None
+
+ 
 
 secao = st.session_state.get("secao")
 
@@ -3362,7 +6718,15 @@ secao = st.session_state.get("secao")
 
  
 
+ 
+
+ 
+
+ 
+
 def ir(destino):
+
+ 
 
     st.session_state["secao"] = destino
 
@@ -3370,190 +6734,382 @@ def ir(destino):
 
  
 
+ 
+
+ 
+
+ 
+
 with st.sidebar:
+
+ 
 
     if secao is not None:
 
+ 
+
         st.button("← Início", on_click=ir, args=(None,))
+
+ 
 
     painel_fontes()
 
  
 
+ 
+
+ 
+
 if secao is None:
+
+ 
 
     st.title("Caderno Clínico")
 
+ 
+
     st.markdown(
+
+ 
 
         "<style>.st-key-ir_pac button, .st-key-ir_err button { height: 170px; width: 100%; }"
 
+ 
+
         ".st-key-ir_pac button p, .st-key-ir_err button p { font-size: 1.7rem; }</style>",
+
+ 
 
         unsafe_allow_html=True,
 
+ 
+
     )
+
+ 
 
     c1, c2 = st.columns(2)
 
+ 
+
     c1.button("Registro de Pacientes", key="ir_pac", on_click=ir, args=("Pacientes",))
+
+ 
 
     c2.button("Caderno de Erros", key="ir_err", on_click=ir, args=("Caderno de Erros",))
 
+ 
+
     with st.expander("Outros"):
+
+ 
 
         for nome in ("Provas", "Referências & PDFs", "Rodízios"):
 
+ 
+
             st.button(nome, on_click=ir, args=(nome,))
+
+ 
 
     st.stop()
 
  
 
+ 
+
+ 
+
 with st.sidebar:
+
+ 
 
     if secao in ("Pacientes", "Rodízios"):
 
+ 
+
         est = dados["estrutura_subrodizios"]
+
+ 
 
         ano_sel = st.selectbox("Ano", list(est.keys()))
 
+ 
+
         rod_sel = st.selectbox("Rodízio", list(est.get(ano_sel, {}).keys()) or ["Geral"])
+
+ 
 
         sub_sel = st.selectbox("Sub-rodízio", est.get(ano_sel, {}).get(rod_sel, []) or ["Geral"])
 
  
 
+ 
+
+ 
+
 if secao == "Pacientes":
+
+ 
 
     st.header("Pacientes")
 
+ 
+
     with st.expander("+ Novo paciente"):
+
+ 
 
         with st.form("novo_paciente", clear_on_submit=True):
 
+ 
+
             nome_n = st.text_input("Identificação (use iniciais)")
+
+ 
 
             if st.form_submit_button("Criar paciente") and nome_n.strip():
 
+ 
+
                 dados["pacientes"].append(normalizar_paciente({
+
+ 
 
                     "id": f"p_{int(time.time()*1000)}", "ano": ano_sel, "rodizio": rod_sel,
 
+ 
+
                     "subrodizio": sub_sel, "identificacao": nome_n.strip(),
+
+ 
 
                 }))
 
+ 
+
                 salvar_dados(dados); st.rerun()
+
+ 
+
+ 
 
  
 
     mapa = {p["id"]: p for p in dados["pacientes"]
 
+ 
+
             if (p.get("ano"), p.get("rodizio"), p.get("subrodizio")) == (ano_sel, rod_sel, sub_sel)}
+
+ 
 
     if not mapa:
 
+ 
+
         st.info("Nenhum paciente neste sub-rodízio.")
+
+ 
 
     else:
 
+ 
+
         pid = st.selectbox("Paciente", list(mapa), format_func=lambda i: f"{mapa[i]['identificacao']} ({i[-4:]})")
+
+ 
 
         paciente = mapa[pid]
 
+ 
+
         telas = {
+
+ 
 
             "Admissão": tela_admissao, "Evoluções": tela_evolucoes, "Exames e curvas": tela_exames,
 
+ 
+
             "Prescrição": tela_prescricao, "SOAP": tela_soap, "Fotos": tela_fotos,
+
+ 
 
         }
 
+ 
+
         # Só a tela escolhida é desenhada, o que deixa o app mais leve.
 
+ 
+
         aba = st.segmented_control("Tela", list(telas), default="Admissão", key="tela_paciente", label_visibility="collapsed")
+
+ 
 
         telas[aba or "Admissão"](paciente, dados)
 
  
 
+ 
+
+ 
+
 elif secao == "Caderno de Erros":
 
+ 
+
     st.header("Caderno de Erros")
+
+ 
 
     tela_caderno(dados)
 
  
 
+ 
+
+ 
+
 elif secao == "Provas":
+
+ 
 
     st.header("Provas")
 
+ 
+
     with st.expander("+ Registrar prova"):
+
+ 
 
         with st.form("nova_prova", clear_on_submit=True):
 
+ 
+
             titulo = st.text_input("Título"); dia = st.date_input("Data", value=datetime.now(ZoneInfo("America/Bahia")).date(), format="DD/MM/YYYY"); nota = st.text_input("Nota")
+
+ 
 
             if st.form_submit_button("Salvar prova") and titulo.strip():
 
+ 
+
                 dados["registro_provas"].append({"titulo": titulo.strip(), "data": dia.strftime("%d/%m/%Y"), "nota": nota.strip()})
+
+ 
 
                 salvar_dados(dados); st.rerun()
 
+ 
+
     if dados["registro_provas"]:
+
+ 
 
         st.dataframe(pd.DataFrame(dados["registro_provas"]), hide_index=True)
 
  
 
+ 
+
+ 
+
 elif secao == "Referências & PDFs":
+
+ 
 
     st.header("Referências & PDFs")
 
+ 
+
     st.caption("Os PDFs são adicionados na coluna da esquerda.")
+
+ 
 
     usar = st.checkbox("Incluir diretrizes/RENAME nas análises", value=bool(dados.get("usar_fontes_sistema", True)))
 
+ 
+
     if usar != dados["usar_fontes_sistema"]:
+
+ 
 
         dados["usar_fontes_sistema"] = usar
 
+ 
+
         salvar_dados(dados)
+
+ 
 
     with st.form("refs"):
 
+ 
+
         refs = st.text_area("Anotações e referências em texto", value=dados.get("referencias_texto", ""), height=300)
+
+ 
 
         if st.form_submit_button("Salvar referências"):
 
+ 
+
             dados["referencias_texto"] = refs
 
+ 
+
             if salvar_dados(dados):
+
+ 
 
                 st.success("Salvo.")
 
  
 
+ 
+
+ 
+
 else:
+
+ 
 
     st.header("Rodízios")
 
+ 
+
     with st.form("novo_sub", clear_on_submit=True):
+
+ 
 
         novo = st.text_input(f"Novo sub-rodízio ({ano_sel} / {rod_sel})")
 
+ 
+
         if st.form_submit_button("Adicionar") and novo.strip():
+
+ 
 
             dados["estrutura_subrodizios"].setdefault(ano_sel, {}).setdefault(rod_sel, []).append(novo.strip())
 
+ 
+
             salvar_dados(dados); st.rerun()
+
+ 
 
     for ano, rodizios in dados["estrutura_subrodizios"].items():
 
+ 
+
         with st.expander(ano):
 
+ 
+
             for r, subs in rodizios.items():
+
+ 
 
                 st.markdown(f"**{r}:** {', '.join(subs)}")
