@@ -270,6 +270,29 @@ st.markdown(
     .stApp .stMarkdown, .stApp p, .stApp li, .stApp label, .stApp button { font-family: "Newsreader", Georgia, serif !important; color: #1F1E1C; }
     [data-testid="stSidebar"] { background: #E4DFD4 !important; }
     .fc-box { background: #FCFBF8; border: 1px solid #C8C0B0; border-left: 4px solid #3B3731; border-radius: 8px; padding: 0.75rem 1rem; }
+    /* Celular e tablet */
+    @media (max-width: 1100px) {
+        [data-testid="stMainBlockContainer"] { padding: 3.5rem 1rem 3rem !important; max-width: 100% !important; }
+        h1 { font-size: 1.7rem !important; }
+        h2 { font-size: 1.4rem !important; }
+        h3 { font-size: 1.15rem !important; }
+        [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+        [data-testid="stColumn"] { min-width: min(220px, 100%) !important; }
+        .stButton button, .stDownloadButton button, .stFormSubmitButton button, .stLinkButton a { min-height: 44px; }
+        input, textarea { font-size: 16px !important; }  /* evita o zoom automático no iPhone */
+        /* botões ocupam a largura toda e o texto quebra de linha em vez de ser cortado */
+        .stButton, .stButton button, [data-testid="stElementContainer"]:has(> .stButton) { width: 100% !important; }
+        .stButton button div, .stButton button p, .stButton button span {
+            white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+        .st-key-ir_pac button p, .st-key-ir_err button p { font-size: 1.4rem !important; }
+        .st-key-voltar_inicio, .st-key-voltar_inicio button { width: auto !important; }
+    }
+    @media (max-width: 640px) {
+        [data-testid="stColumn"] { min-width: 100% !important; }
+        .stButton button, .stFormSubmitButton button { width: 100%; }
+        .st-key-ir_pac button, .st-key-ir_err button { height: 110px !important; }
+        [data-testid="stMetric"] { padding: 0 !important; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -465,13 +488,13 @@ def chamar_gemini(prompt, extra=None, em_json=False, modelos=None, nivel="low"):
     return None
 
 
-def escrever_gemini(prompt, extra=None):
+def escrever_gemini(prompt, extra=None, modelos=None, nivel="low"):
     ultimo = None
     area = st.empty()
-    for modelo in MODELOS_RAPIDOS:
+    for modelo in modelos or MODELOS_RAPIDOS:
         texto = ""
         try:
-            for parte in client.models.generate_content_stream(model=modelo, contents=[prompt] + (extra or []), config=config_gemini(modelo, False)):
+            for parte in client.models.generate_content_stream(model=modelo, contents=[prompt] + (extra or []), config=config_gemini(modelo, False, nivel)):
                 texto += parte.text or ""
                 area.markdown(texto)
             if texto.strip():
@@ -542,22 +565,96 @@ def adicionar_exames_dedup(p, itens):
     return ins
 
 
+def linhas_para_exames(resposta):
+    """Converte as linhas DATA|AMOSTRA|EXAME|VALOR|UNIDADE|MIN|MAX|DUVIDA devolvidas pela IA."""
+    catalogo = {x[0].lower(): (cat, x) for cat, l in CATEGORIAS_EXAMES_LAB.items() for x in l}
+
+    def numero(txt, milhar=False):
+        t = re.sub(r"[^0-9.,\-]", "", txt or "")
+        if milhar and re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+            t = t.replace(".", "")
+        if "," in t:
+            t = t.replace(".", "").replace(",", ".")
+        try:
+            return float(t)
+        except ValueError:
+            return None
+
+    itens = []
+    for linha in (resposta or "").splitlines():
+        c = [x.strip() for x in linha.strip().strip("|").split("|")]
+        if len(c) < 4:
+            continue
+        data, amostra, nome, valor, unidade, rmin, rmax, duvida = (c + [""] * 8)[:8]
+        cat, ref = catalogo.get(nome.lower(), ("Outros exames", None))
+        milhar = bool(ref and ref[3] is not None and ref[3] >= 1000)
+        val = numero(valor, milhar)
+        if not nome or val is None:
+            continue
+        m = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?:\D+(\d{1,2}):(\d{2}))?", data)
+        if m:
+            d, mes, ano, h, mi = m.groups()
+            data = f"{int(d):02d}/{int(mes):02d}/{ano if len(ano) == 4 else '20' + ano}" + (f" {int(h):02d}:{mi}" if h else "")
+        else:
+            data = ""
+        sinal = valor.strip()[:1] in "<>≤≥" and valor.strip() != ""
+        alerta = duvida or (f"No laudo: {valor}" if sinal else "")
+        itens.append({
+            "coletado_em": data, "categoria": cat, "amostra": amostra.lower(), "parametro": ref[0] if ref else nome,
+            "valor": val, "unidade": unidade or (ref[1] if ref else ""),
+            "ref_min": numero(rmin, milhar), "ref_max": numero(rmax, milhar),
+            "revisado": not alerta, "alerta": alerta,
+        })
+    return itens
+
+
 def extrair_exames_pdf(arquivo):
+    """Devolve (itens, mensagem de erro)."""
     raw = arquivo.getvalue()
-    leitor = PdfReader(arquivo)
-    txt = "\n\n".join(f"[Pág {i+1}]\n{(pg.extract_text() or '').strip()}" for i, pg in enumerate(leitor.pages) if (pg.extract_text() or "").strip())
+    try:
+        leitor = PdfReader(arquivo)
+        if leitor.is_encrypted and not leitor.decrypt(""):
+            return [], "Este PDF é protegido por senha. Abra o arquivo, use Imprimir > Salvar como PDF e envie a cópia."
+        paginas = [(pg.extract_text() or "").strip() for pg in leitor.pages]
+    except Exception as e:
+        return [], f"Não consegui abrir este PDF: {e}"
+    nomes = ", ".join(x[0] for l in CATEGORIAS_EXAMES_LAB.values() for x in l)
     prompt = (
-        "Extraia exames com datas/coletas separadas sem inventar dados. Se houver dúvida de OCR, marque revisado: false e preencha alerta.\n"
-        'Responda em JSON: {"itens":[{"coletado_em":"","categoria":"","amostra":"","parametro":"","valor":0.0,"unidade":"","ref_min":null,"ref_max":null,"revisado":true,"alerta":""}]}'
+        "Extraia todos os resultados numéricos deste laudo laboratorial, sem inventar. "
+        "Responda somente com uma linha por resultado, sem cabeçalho e sem comentários, neste formato:\n"
+        "DATA|AMOSTRA|EXAME|VALOR|UNIDADE|MIN|MAX|DUVIDA\n"
+        "DATA é a da coleta (nunca a de nascimento), DD/MM/AAAA HH:MM; se houver uma só data de coleta, repita em todas as linhas. "
+        "AMOSTRA só para gasometria (arterial ou venosa); nas demais, vazio. Em exames de urina ou líquidos, escreva o material no nome, "
+        "como 'Leucócitos (urina)'. Números com vírgula decimal e sem separador de milhar. MIN e MAX são a referência do laudo, se houver. "
+        "DUVIDA fica vazio, salvo leitura incerta. No leucograma, use o percentual. Não inclua dados de identificação do paciente. "
+        f"Quando o exame corresponder, use exatamente um destes nomes: {nomes}."
     )
-    nomes = "; ".join(f"{c}: {', '.join(x[0] for x in l)}" for c, l in CATEGORIAS_EXAMES_LAB.items() if l)
-    prompt += (
-        f"\nUse exatamente estes nomes de categoria e parâmetro quando o exame corresponder: {nomes}."
-        "\nData no formato DD/MM/AAAA HH:MM. Se não houver data, deixe vazio. Gasometria: amostra = arterial ou venosa."
-    )
-    extra = [f"TEXTO:\n{txt[:35000]}"] if len(txt) >= 120 else [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
-    parsed = extrair_json(chamar_gemini(prompt, extra, em_json=True, modelos=MODELOS_GEMINI))
-    return parsed.get("itens", []) if isinstance(parsed, dict) and isinstance(parsed.get("itens"), list) else []
+    # páginas quase sem texto costumam ser imagem (laudo digitalizado): aí a IA recebe o próprio PDF
+    pdf = [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
+    texto = "\n\n".join(paginas)
+    tem_texto = bool(paginas) and all(len(t) >= 200 for t in paginas) and len(texto) <= 60000
+    tentativas = [[f"TEXTO:\n{texto}"], pdf] if tem_texto else [pdf]
+
+    aviso, ultimo = st.empty(), None
+    for extra in tentativas:
+        for modelo in MODELOS_RAPIDOS:
+            resposta = ""
+            try:
+                for parte in client.models.generate_content_stream(model=modelo, contents=[prompt] + extra, config=config_gemini(modelo, False)):
+                    resposta += parte.text or ""
+                    aviso.caption(f"Lendo o laudo... {resposta.count(chr(10))} linha(s) até agora")
+            except Exception as e:
+                ultimo = e
+                continue
+            itens = linhas_para_exames(resposta)
+            if itens:
+                aviso.empty()
+                return itens, ""
+            break  # o modelo respondeu, mas nada foi reconhecido: tenta com o próprio PDF
+    aviso.empty()
+    if ultimo:
+        return [], f"A IA não conseguiu ler o PDF agora: {ultimo}"
+    return [], "Nenhum resultado numérico foi reconhecido neste PDF."
 
 
 def classificar_tendencia(valores, ref_min=None, ref_max=None):
@@ -854,13 +951,17 @@ def gerar_resumo_caso(p, dados):
         "Não troque dose terapêutica por profilática: aponte a divergência."
     )
     base += contexto_fontes(dados, p.get("admissao", "")[:3000] + " " + texto_prescricao(p))
-    sintese = chamar_gemini(
+    st.markdown("**Síntese do caso**")
+    sintese = escrever_gemini(
         f"Faça a síntese do caso em no máximo 150 palavras: quem é, queixa e tempo, achados decisivos, "
         f"hipótese principal, problemas ativos e situação atual. {comum}\n\n{base}"
     )
     if not sintese:
         return False
-    interpretacao = chamar_gemini(
+    p["sintese_caso"], p["interpretacao_caso"] = sintese, ""
+    salvar_dados(dados)  # a síntese fica guardada mesmo se a interpretação falhar
+    st.markdown("**Interpretação do caso**")
+    interpretacao = escrever_gemini(
         "Interprete o caso como um preceptor discutindo à beira do leito, com profundidade e de forma didática, "
         "explicando o porquê de cada ligação. Entre 800 e 1200 palavras. Não repita a admissão nem a síntese. Títulos:\n"
         "### O fio condutor (como os problemas se ligam, em um parágrafo)\n"
@@ -872,11 +973,11 @@ def gerar_resumo_caso(p, dados):
         "### Lacunas e contradições no registro\n"
         "### Perguntas que o preceptor faria (4 perguntas com respostas curtas)\n"
         f"{comum}\n\n{base}",
-        modelos=MODELOS_GEMINI, nivel="high",
+        modelos=MODELOS_GEMINI, nivel="low",
     )
     if not interpretacao:
         return False
-    p["sintese_caso"], p["interpretacao_caso"] = sintese, interpretacao
+    p["interpretacao_caso"] = interpretacao
     return True
 
 
@@ -922,12 +1023,15 @@ def tela_admissao(p, dados):
                 st.success("Admissão salva.")
     vazio = not p.get("admissao", "").strip()
     if st.button("Gerar síntese e interpretação do caso", key=f"sint_{pid}", disabled=vazio):
-        with st.spinner("Gerando..."):
-            if gerar_resumo_caso(p, dados):
-                salvar_dados(dados); st.rerun()
+        st.caption("O texto vai aparecendo abaixo enquanto é escrito. Não feche a página até terminar.")
+        if gerar_resumo_caso(p, dados):
+            salvar_dados(dados)
+            st.session_state[f"novo_{pid}"] = True
+            st.rerun()
+    recem_gerado = st.session_state.pop(f"novo_{pid}", False)
     for chave, titulo in (("sintese_caso", "Síntese do caso"), ("interpretacao_caso", "Interpretação do caso")):
         if p.get(chave):
-            with st.expander(titulo, expanded=False):
+            with st.expander(titulo, expanded=recem_gerado):
                 st.markdown(p[chave])
 
 
@@ -983,11 +1087,11 @@ def importar_pdf(p, dados):
     with st.expander("Extrair exames de um PDF", expanded=bool(st.session_state.get(f"draft_{pid}"))):
         arq = st.file_uploader("PDF", type=["pdf"], key=f"pdf_{pid}", label_visibility="collapsed")
         if arq and st.button("Processar PDF", key=f"bpdf_{pid}"):
-            with st.spinner("Extraindo..."):
-                itens = extrair_exames_pdf(arq)
+            itens, erro = extrair_exames_pdf(arq)
+            st.session_state.pop(f"ed_{pid}", None)
             st.session_state[f"draft_{pid}"] = itens
-            if not itens:
-                st.warning("Nenhum exame foi reconhecido neste PDF.")
+            if erro:
+                st.warning(erro)
         if st.session_state.get(f"draft_{pid}"):
             st.caption("Confira valores e datas antes de salvar. Linhas sem data não são salvas.")
             df_ed = st.data_editor(pd.DataFrame(st.session_state[f"draft_{pid}"]), num_rows="dynamic", key=f"ed_{pid}")
@@ -1645,7 +1749,7 @@ def tela_cronograma(dados):
         linhas_assuntos.append(linha)
 
     config_assuntos = {
-        "Assunto": st.column_config.TextColumn("Assunto", width="large"),
+        "Assunto": st.column_config.TextColumn("Assunto", width="medium"),
         "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
         "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
         "Dificuldade": st.column_config.TextColumn("Dificuldade", width="small"),
@@ -1741,9 +1845,10 @@ def ir(destino):
     st.session_state["secao"] = destino
 
 
+if secao is not None:
+    st.button("← Início", on_click=ir, args=(None,), key="voltar_inicio")
+
 with st.sidebar:
-    if secao is not None:
-        st.button("← Início", on_click=ir, args=(None,))
     painel_fontes()
 
 if secao is None:
@@ -1770,6 +1875,7 @@ with st.sidebar:
 
 if secao == "Pacientes":
     st.header("Pacientes")
+    st.caption(f"{ano_sel} · {rod_sel} · {sub_sel} (para trocar, abra o menu no canto superior esquerdo)")
     with st.expander("+ Novo paciente"):
         with st.form("novo_paciente", clear_on_submit=True):
             nome_n = st.text_input("Identificação (use iniciais)")
