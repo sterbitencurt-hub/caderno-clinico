@@ -342,6 +342,7 @@ def normalizar_paciente(p):
     p.setdefault("identificacao", "Paciente")
     p.setdefault("fotos", [])
     p.setdefault("exames_registros", [])
+    p.setdefault("imagens", [])
     p.setdefault("exames_custom_cat", {})
     p.setdefault("admissao", "")
     p.setdefault("evolucao_livre", "")
@@ -435,22 +436,22 @@ def url_foto(caminho):
     return item["url"] if item else None
 
 
-def config_gemini(modelo, em_json):
+def config_gemini(modelo, em_json, nivel="low"):
     opcoes = {}
     if em_json:
         opcoes["response_mime_type"] = "application/json"
     if modelo.startswith("gemini-3"):
-        opcoes["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+        opcoes["thinking_config"] = types.ThinkingConfig(thinking_level=nivel)
     return types.GenerateContentConfig(**opcoes)
 
 
-def chamar_gemini(prompt, extra=None, em_json=False, modelos=None):
+def chamar_gemini(prompt, extra=None, em_json=False, modelos=None, nivel="low"):
     conteudo = [prompt] + (extra or [])
     ultimo = None
     for modelo in modelos or MODELOS_RAPIDOS:
         for t in range(2):
             try:
-                r = client.models.generate_content(model=modelo, contents=conteudo, config=config_gemini(modelo, em_json))
+                r = client.models.generate_content(model=modelo, contents=conteudo, config=config_gemini(modelo, em_json, nivel))
                 if r and r.text:
                     return r.text.strip()
                 break
@@ -628,7 +629,17 @@ def texto_prescricao(p):
     )
 
 
+def texto_imagens_ia(p):
+    ordenadas = sorted(p.get("imagens", []), key=lambda x: parse_dt(x.get("data")) or datetime.min)
+    return "\n".join(f"{x.get('data','')} | {x.get('tipo','')} {x.get('regiao','')}: {x.get('laudo','')[:1500]}" for x in ordenadas[-10:])
+
+
 def texto_exames_ia(p):
+    laudos = texto_imagens_ia(p)
+    return texto_labs_ia(p) + (f"\n\nExames de imagem (laudos):\n{laudos}" if laudos else "")
+
+
+def texto_labs_ia(p):
     regs = p.get("exames_registros", [])
     if not regs:
         return "Sem exames cadastrados (informar limitação e quais exames são necessários)."
@@ -850,8 +861,18 @@ def gerar_resumo_caso(p, dados):
     if not sintese:
         return False
     interpretacao = chamar_gemini(
-        f"Interprete o caso em no máximo 350 palavras, com os títulos '### Raciocínio' (como os problemas se ligam), "
-        f"'### Exames que sustentam' (com a tendência) e '### Pendências e riscos'. Não repita a síntese. {comum}\n\n{base}"
+        "Interprete o caso como um preceptor discutindo à beira do leito, com profundidade e de forma didática, "
+        "explicando o porquê de cada ligação. Entre 800 e 1200 palavras. Não repita a admissão nem a síntese. Títulos:\n"
+        "### O fio condutor (como os problemas se ligam, em um parágrafo)\n"
+        "### Problema por problema (para cada um: fisiopatologia passo a passo, dados do paciente a favor e contra, "
+        "gravidade e conduta atual com a justificativa)\n"
+        "### Diagnósticos diferenciais (o que favorece, o que afasta e qual exame decide)\n"
+        "### Exames em conjunto (tendência, o que cada alteração significa aqui e o que não se explica)\n"
+        "### Riscos e complicações (o que vigiar e qual sinal muda a conduta)\n"
+        "### Lacunas e contradições no registro\n"
+        "### Perguntas que o preceptor faria (4 perguntas com respostas curtas)\n"
+        f"{comum}\n\n{base}",
+        modelos=MODELOS_GEMINI, nivel="high",
     )
     if not interpretacao:
         return False
@@ -1044,7 +1065,87 @@ def lancar_exames(p, dados):
                     salvar_dados(dados); st.rerun()
 
 
+TIPOS_IMAGEM = ["Radiografia", "Ultrassonografia", "Tomografia", "Ressonância", "Ecocardiograma", "Doppler", "Endoscopia", "Colonoscopia", "ECG", "Outro"]
+
+
+def analisar_imagem(p, dados, item):
+    res = escrever_gemini(
+        "Analise o laudo abaixo para uma estudante de medicina, de forma didática e curta (até 300 palavras). Formato:\n"
+        "### Síntese do laudo\n(os achados que importam, em tópicos)\n"
+        "### Descrição clínica\n(um parágrafo pronto para o prontuário, ligando o exame ao quadro do paciente)\n"
+        "### Interpretação\n(o que os achados significam, hipóteses, o que o exame não responde e o próximo passo a discutir)\n"
+        f"Não acrescente achados que não estejam no laudo nem use o nome do paciente. {REGRAS_IA}\n\n"
+        f"Exame: {item['tipo']} {item.get('regiao','')} em {item.get('data','')}\nLaudo:\n{item['laudo']}\n\n"
+        f"Admissão: {p.get('admissao','')[:6000]}\nEvoluções: {p.get('evolucao_livre','')[-6000:]}"
+        + contexto_fontes(dados, item["laudo"])
+    )
+    if res:
+        item["analise"] = res
+    return bool(res)
+
+
+def tela_imagem(p, dados):
+    pid = p["id"]
+    with st.expander("+ Novo exame de imagem", expanded=not p["imagens"]):
+        with st.form(f"img_{pid}", clear_on_submit=True):
+            c1, c2, c3 = st.columns(3)
+            tipo = c1.selectbox("Exame", TIPOS_IMAGEM)
+            regiao = c2.text_input("Região (ex.: abdome e pelve)")
+            dia = c3.date_input("Data do exame", value=hoje(), format="DD/MM/YYYY")
+            laudo = st.text_area("Descrição do laudo", height=200)
+            pdf = st.file_uploader("Ou envie o laudo em PDF", type=["pdf"])
+            if st.form_submit_button("Salvar e gerar síntese", type="primary"):
+                texto = laudo.strip()
+                if not texto and pdf:
+                    texto = "\n".join(t for _, t in paginas_pdf(pdf)).strip()
+                if not texto:
+                    st.warning("Escreva o laudo. Se o PDF for escaneado, o texto não é lido: digite ou cole.")
+                else:
+                    iid = f"img_{int(time.time()*1000)}"
+                    p["imagens"].append({"id": iid, "tipo": tipo, "regiao": regiao.strip(),
+                                         "data": dia.strftime("%d/%m/%Y"), "laudo": texto, "analise": ""})
+                    if salvar_dados(dados):
+                        st.session_state["gerar_img"] = iid
+                        st.rerun()
+
+    novo = st.session_state.pop("gerar_img", None)
+    for item in p["imagens"]:
+        if item["id"] == novo:
+            with st.container(border=True):
+                if analisar_imagem(p, dados, item):
+                    salvar_dados(dados); st.rerun()
+
+    ordenadas = sorted(p["imagens"], key=lambda x: parse_dt(x.get("data")) or datetime.min, reverse=True)
+    for i, item in enumerate(ordenadas):
+        iid = item["id"]
+        with st.expander(f"{item['data']} · {item['tipo']} {item.get('regiao','')}", expanded=(i == 0)):
+            if item.get("analise"):
+                st.markdown(item["analise"])
+            if st.button("Gerar de novo" if item.get("analise") else "Gerar síntese", key=f"gi_{iid}"):
+                if analisar_imagem(p, dados, item):
+                    salvar_dados(dados); st.rerun()
+            if st.toggle("Ver ou corrigir o laudo", key=f"vl_{iid}"):
+                laudo = st.text_area("Laudo", value=item["laudo"], height=220, key=f"ld_{iid}")
+                if st.button("Salvar laudo", key=f"sl_{iid}"):
+                    item["laudo"], item["analise"] = laudo.strip(), ""
+                    salvar_dados(dados); st.rerun()
+                if st.checkbox("Quero excluir este exame", key=f"xi_{iid}") and st.button("Excluir", key=f"di_{iid}"):
+                    p["imagens"] = [x for x in p["imagens"] if x is not item]
+                    salvar_dados(dados); st.rerun()
+    if p["imagens"]:
+        st.caption("Texto gerado por IA: confira sempre com o laudo original.")
+
+
 def tela_exames(p, dados):
+    parte = st.segmented_control("Tipo de exame", ["Laboratoriais", "Imagem"], default="Laboratoriais",
+                                 key=f"tipo_exame_{p['id']}", label_visibility="collapsed")
+    if parte == "Imagem":
+        tela_imagem(p, dados)
+    else:
+        tela_laboratorio(p, dados)
+
+
+def tela_laboratorio(p, dados):
     pid = p["id"]
     if "aviso" in st.session_state:
         st.success(st.session_state.pop("aviso"))
@@ -1346,8 +1447,16 @@ def arquivo_agenda(itens):
     return "\r\n".join(linhas + ["END:VCALENDAR"])
 
 
+ASSUNTOS_INTEIROS = (
+    "Trauma II", "Preparo Pré-Operatório", "Doenças Cirúrgicas do Intestino II", "Lesões Precursoras", "Anemias I",
+    "Cirrose e suas Complicações", "SUS I", "Sofrimento Fetal", "Introdução à Reumatologia",
+)
+
+
 def separar_assuntos_compostos(nome):
     texto = str(nome).strip()
+    if texto.startswith(ASSUNTOS_INTEIROS):
+        return [texto]
     partes, atual, profundidade = [], [], 0
     i = 0
     while i < len(texto):
