@@ -1758,15 +1758,26 @@ def limpar_aulas(dados, chave, ck):
     salvar_dados(dados)
 
 
-def tabela_aulas(dados, chave, bloco, aulas):
+def e_bonus(aula):
+    return aula.startswith("Bônus:")
+
+
+def contar_aulas(dados, bloco, aulas, bonus):
+    status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
+    grupo = [a for a in aulas if e_bonus(a) == bonus]
+    return sum(1 for a in grupo if status.get(a, {}).get("vi_em")), len(grupo)
+
+
+def tabela_aulas(dados, chave, bloco, aulas, so_bonus=False):
     ck = chave_aulas(bloco, aulas)
     status = dados.get("aulas_status", {}).get(ck, {})
     dia = hoje().isoformat()
+    mostradas = [a for a in aulas if e_bonus(a)] if so_bonus else aulas
     linhas = []
-    for a in aulas:
+    for a in mostradas:
         x = status.get(a, {})
         linhas.append({
-            "Aula": a.removeprefix("Videoaulas: "), "Assisti": bool(x.get("vi_em")), "Resumo": bool(x.get("resumo")),
+            "Aula": a.removeprefix("Bônus: ") if so_bonus else a.removeprefix("Videoaulas: "), "Assisti": bool(x.get("vi_em")), "Resumo": bool(x.get("resumo")),
             "Anotei": bool(x.get("anotacoes")), "Dificuldade": x.get("dificuldade") or "—",
             "Revisei": dia in x.get("revisoes", []), "Nº rev.": len(x.get("revisoes", [])),
             "Próxima": f"{proxima_revisao_aula(x):%d/%m/%y}" if proxima_revisao_aula(x) else "—",
@@ -1791,7 +1802,7 @@ def tabela_aulas(dados, chave, bloco, aulas):
         )
         if st.form_submit_button("Salvar aulas", type="primary"):
             novo = dict(status)
-            for a, linha in zip(aulas, ed.to_dict("records")):
+            for a, linha in zip(mostradas, ed.to_dict("records")):
                 x = dict(status.get(a, {}))
                 revisou = bool(linha["Revisei"])
                 # quem revisou a aula já a assistiu
@@ -1808,7 +1819,7 @@ def tabela_aulas(dados, chave, bloco, aulas):
             if salvar_dados(dados):
                 st.session_state[f"v_{ck}"] = versao + 1
                 st.rerun()
-    if status and st.checkbox("Quero apagar as marcações das aulas deste módulo", key=f"confa_{chave}"):
+    if status and not so_bonus and st.checkbox("Quero apagar as marcações das aulas deste módulo", key=f"confa_{chave}"):
         st.button("Apagar marcações das aulas", key=f"limpara_{chave}", on_click=limpar_aulas, args=(dados, chave, ck))
 
 
@@ -1856,8 +1867,10 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
         if link:
             c3.link_button("Pôr no Google Agenda", link)
         status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
-        assistidas = sum(1 for a in aulas if status.get(a, {}).get("vi_em"))
-        if st.toggle(f"Acompanhar as {len(aulas)} aulas deste módulo ({assistidas} assistidas)", key=f"aulas_{chave}"):
+        av, at_ = contar_aulas(dados, bloco, aulas, False)
+        bv, bt = contar_aulas(dados, bloco, aulas, True)
+        extra = f" · bônus {bv}/{bt}" if bt else ""
+        if st.toggle(f"Acompanhar as aulas deste módulo (aulas {av}/{at_}{extra})", key=f"aulas_{chave}"):
             tabela_aulas(dados, chave, bloco, aulas)
 
 
@@ -1930,43 +1943,46 @@ def painel_questoes(dados, area, itens_area):
     st.dataframe(pd.DataFrame(resumo), hide_index=True, height="content", width="stretch",
                  column_config={"Assunto": st.column_config.TextColumn(width=280)})
 
-    st.markdown("**Lançamentos** (clique em uma célula para corrigir; marque 'Apagar' para excluir)")
+    st.markdown("**Lançamentos**")
+    st.dataframe(
+        pd.DataFrame([{"Data": f"{_parse_iso_date(x.get('data')):%d/%m/%Y}" if _parse_iso_date(x.get("data")) else "—",
+                       "Assunto": nomes[x["chave"]], "Questões": x["questoes"], "Acertos": x["acertos"]} for x in da_area]),
+        hide_index=True, height="content", width="stretch",
+        column_config={"Assunto": st.column_config.TextColumn(width=280)},
+    )
+    por_id = {x["id"]: x for x in da_area}
     versao = st.session_state.get("v_questoes", 0)
-    linhas = [{"Apagar": False, "Data": _parse_iso_date(x.get("data")), "Assunto": nomes[x["chave"]],
-               "Questões": x["questoes"], "Acertos": x["acertos"]} for x in da_area]
-    with st.form(f"editar_questoes_{area}"):
-        ed = st.data_editor(
-            pd.DataFrame(linhas), hide_index=True, height="content", width="stretch", key=f"ed_q_{area}_{versao}",
-            column_config={
-                "Apagar": st.column_config.CheckboxColumn(width=75),
-                "Data": st.column_config.DateColumn(format="DD/MM/YYYY", width=110, required=True),
-                "Assunto": st.column_config.SelectboxColumn(options=list(nomes.values()), width=280, required=True),
-                "Questões": st.column_config.NumberColumn(min_value=1, step=1, width=90, required=True),
-                "Acertos": st.column_config.NumberColumn(min_value=0, step=1, width=80, required=True),
-            },
-        )
-        salvar = st.form_submit_button("Salvar alterações")
+
+    def rotulo(i):
+        x = por_id[i]
+        d = _parse_iso_date(x.get("data"))
+        return f"{d:%d/%m/%Y} · {nomes[x['chave']]} · {x['acertos']}/{x['questoes']}" if d else nomes[x["chave"]]
+
+    sel = st.selectbox("Corrigir ou apagar um lançamento", list(por_id), index=None, format_func=rotulo,
+                       placeholder="Escolha o lançamento", key=f"q_sel_{area}_{versao}")
+    if not sel:
+        return
+    x = por_id[sel]
+    atual = _parse_iso_date(x.get("data")) or hoje()
+    with st.form(f"corrigir_{sel}_{versao}"):
+        assunto = st.selectbox("Assunto", list(nomes), index=list(nomes).index(x["chave"]), format_func=nomes.get)
+        c1, c2, c3 = st.columns(3)
+        dia = c1.date_input("Dia que fiz", value=atual, format="DD/MM/YYYY")
+        total = c2.number_input("Questões feitas", min_value=1, step=1, value=max(x["questoes"], 1))
+        acertos = c3.number_input("Acertos", min_value=0, step=1, value=x["acertos"])
+        c1, c2 = st.columns(2)
+        salvar = c1.form_submit_button("Salvar correção", type="primary")
+        apagar = c2.form_submit_button("Apagar este lançamento")
+    if salvar and acertos > total:
+        st.warning("Os acertos não podem passar do número de questões.")
+        return
     if salvar:
-        por_rotulo = {v: k for k, v in nomes.items()}
-        apagar, problema = set(), False
-        for x, linha in zip(da_area, ed.to_dict("records")):
-            if linha["Apagar"]:
-                apagar.add(x["id"])
-                continue
-            q, a = int(linha["Questões"]), int(linha["Acertos"])
-            if a > q:
-                problema = True
-                continue
-            d = linha["Data"]
-            x.update(data=d.isoformat()[:10] if pd.notna(d) else x["data"], chave=por_rotulo[linha["Assunto"]],
-                     questoes=q, acertos=a)
-        dados["registro_questoes"] = [x for x in lista if x["id"] not in apagar]
-        if salvar_dados(dados):
-            st.session_state["v_questoes"] = versao + 1
-            if problema:
-                st.warning("Há linha com mais acertos do que questões: ela não foi alterada.")
-            else:
-                st.rerun()
+        x.update(chave=assunto, data=dia.isoformat(), questoes=int(total), acertos=int(acertos))
+    if apagar:
+        dados["registro_questoes"] = [y for y in lista if y["id"] != sel]
+    if (salvar or apagar) and salvar_dados(dados):
+        st.session_state["v_questoes"] = versao + 1
+        st.rerun()
 
 
 def tela_cronograma(dados):
@@ -2038,14 +2054,16 @@ def tela_cronograma(dados):
     linhas_assuntos = []
     for bloco, nome, aulas_i in itens_area:
         status_i = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas_i), {})
-        assistidas_i = sum(1 for x in aulas_i if status_i.get(x, {}).get("vi_em"))
+        av, at_ = contar_aulas(dados, bloco, aulas_i, False)
+        bv, bt = contar_aulas(dados, bloco, aulas_i, True)
         reg = registros.get(f"{bloco}|{nome}", {})
         datas = datas_revisao(reg)
         linha = {
             "Assunto": f"{bloco} · {nome}",
             "Vi e resumi": bool(reg.get("vi_em")),
             "Li o resumo": bool(reg.get("li_em")),
-            "Aulas": f"{assistidas_i}/{len(aulas_i)}",
+            "Aulas": f"{av}/{at_}",
+            "Bônus": f"{bv}/{bt}" if bt else "—",
             "Dificuldade": reg.get("dificuldade") or "—",
         }
         for n in range(1, TOTAL_REVISOES + 1):
@@ -2059,7 +2077,8 @@ def tela_cronograma(dados):
         "Assunto": st.column_config.TextColumn("Assunto", width="medium"),
         "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
         "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
-        "Aulas": st.column_config.TextColumn("Aulas", width="small", help="Aulas assistidas no módulo"),
+        "Aulas": st.column_config.TextColumn("Aulas", width="small", help="Aulas assistidas no módulo, sem os bônus"),
+        "Bônus": st.column_config.TextColumn("Bônus", width="small", help="Aulas bônus assistidas"),
         "Dificuldade": st.column_config.TextColumn("Dificuldade", width="small"),
     }
     for n in range(1, TOTAL_REVISOES + 1):
@@ -2123,6 +2142,37 @@ SEMANAS = {
 }
 
 
+def painel_bonus(dados, semanas, info):
+    modulos, por_semana = set(), {}
+    total = vistas = 0
+    for semana, chaves in semanas.items():
+        for k in chaves:
+            if k not in info:
+                continue
+            bloco, nome, aulas = info[k]
+            v, t = contar_aulas(dados, bloco, aulas, True)
+            if not t:
+                continue
+            ck = chave_aulas(bloco, aulas)
+            grupo = por_semana.setdefault(semana, {}).setdefault(ck, {"k": k, "bloco": bloco, "aulas": aulas, "nomes": []})
+            grupo["nomes"].append(nome)
+            if ck not in modulos:
+                modulos.add(ck)
+                total += t
+                vistas += v
+    with st.container(border=True):
+        st.markdown(f"**Aulas bônus** · {vistas} de {total} assistidas")
+        semana = st.selectbox(
+            "Marcar bônus da semana", list(por_semana), index=None, placeholder="Escolha a semana", key="semana_bonus",
+            format_func=lambda n: f"Semana {n} (" + str(sum(contar_aulas(dados, g['bloco'], g['aulas'], True)[1]
+                                                            for g in por_semana[n].values())) + " bônus)",
+        )
+        for g in por_semana.get(semana, {}).values():
+            v, t = contar_aulas(dados, g["bloco"], g["aulas"], True)
+            if st.toggle(f"{g['bloco']} · {' + '.join(g['nomes'])}: bônus {v}/{t}", key=f"bonus_{g['k']}"):
+                tabela_aulas(dados, f"b_{g['k']}", g["bloco"], g["aulas"], so_bonus=True)
+
+
 def tela_anual(dados):
     registros = dados["cronograma"]
     info = {}
@@ -2135,31 +2185,33 @@ def tela_anual(dados):
     if set(info) - colocados:  # assunto incluído depois no cronograma não pode sumir
         semanas["Sem semana"] = [k for k in info if k not in colocados]
 
-    linhas, planilha = [], ["Semana;Bloco;Assunto;Aulas do módulo;Aulas assistidas;Vi e resumi"]
+    linhas, planilha = [], ["Semana;Bloco;Assunto;Aulas;Aulas assistidas;Bônus;Bônus assistidas;Vi e resumi"]
     for semana, chaves in semanas.items():
         chaves = [k for k in chaves if k in info]
         for i, k in enumerate(chaves):
             bloco, nome, aulas = info[k]
-            status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
-            assistidas = sum(1 for a in aulas if status.get(a, {}).get("vi_em"))
+            av, at_ = contar_aulas(dados, bloco, aulas, False)
+            bv, bt = contar_aulas(dados, bloco, aulas, True)
             visto = bool(registros.get(k, {}).get("vi_em"))
             celula = f'<td class="sem" rowspan="{len(chaves)}">{semana}</td>' if i == 0 else ""
             linhas.append(
                 f'<tr class="{"ini" if i == 0 else ""}">{celula}<td><b>{html.escape(bloco)}</b> · {html.escape(nome)}</td>'
-                f'<td class="num">{assistidas}/{len(aulas)}</td><td class="num">{"✓" if visto else ""}</td></tr>'
+                f'<td class="num">{av}/{at_}</td><td class="num{" bon" if bt else ""}">{f"{bv}/{bt}" if bt else "—"}</td>'
+                f'<td class="num">{"✓" if visto else ""}</td></tr>'
             )
-            planilha.append(";".join([str(semana), bloco, nome.replace(";", ","), str(len(aulas)), str(assistidas),
+            planilha.append(";".join([str(semana), bloco, nome.replace(";", ","), str(at_), str(av), str(bt), str(bv),
                                       "sim" if visto else ""]))
 
-    st.caption(f"{len(SEMANAS)} semanas · {len(info)} assuntos. 'Aulas' mostra assistidas / total do módulo.")
+    st.caption(f"{len(SEMANAS)} semanas · {len(info)} assuntos. 'Aulas' e 'Bônus' mostram assistidas / total do módulo.")
+    painel_bonus(dados, semanas, info)
     st.download_button("Baixar para Excel (.csv)", "\n".join(planilha).encode("utf-8-sig"),
                        file_name="cronograma_anual.csv", mime="text/csv")
     st.markdown(
         "<style>.anual{width:100%;border-collapse:collapse;background:#fff;font-size:0.95rem}"
         ".anual th,.anual td{border:1px solid #ddd8ce;padding:6px 8px;color:#2b2a27;vertical-align:middle}"
         ".anual th{background:#e4dfd5;text-align:left}.anual .sem{text-align:center;font-weight:700;background:#f0ece4;width:4.5rem}"
-        ".anual .num{text-align:center;white-space:nowrap;width:4rem}.anual tr.ini td{border-top:2px solid #a8a092}</style>"
-        '<table class="anual"><thead><tr><th>Semana</th><th>Assunto</th><th>Aulas</th><th>Visto</th></tr></thead>'
+        ".anual .num{text-align:center;white-space:nowrap;width:4rem}.anual .bon{background:#f6e9e6;font-weight:700}.anual tr.ini td{border-top:2px solid #a8a092}</style>"
+        '<table class="anual"><thead><tr><th>Semana</th><th>Assunto</th><th>Aulas</th><th>Bônus</th><th>Visto</th></tr></thead>'
         f"<tbody>{''.join(linhas)}</tbody></table>",
         unsafe_allow_html=True,
     )
