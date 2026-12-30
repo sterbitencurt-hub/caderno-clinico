@@ -366,6 +366,7 @@ def normalizar_paciente(p):
     p.setdefault("fotos", [])
     p.setdefault("exames_registros", [])
     p.setdefault("imagens", [])
+    p.setdefault("evolucao_imagem", "")
     p.setdefault("exames_custom_cat", {})
     p.setdefault("admissao", "")
     p.setdefault("evolucao_livre", "")
@@ -1172,16 +1173,138 @@ def lancar_exames(p, dados):
 TIPOS_IMAGEM = ["Radiografia", "Ultrassonografia", "Tomografia", "Ressonância", "Ecocardiograma", "Doppler", "Endoscopia", "Colonoscopia", "ECG", "Outro"]
 
 
+def limpar_identificacao(texto):
+    """Tira as linhas de cabeçalho que identificam o paciente (não garante retirar tudo)."""
+    padrao = re.compile(r"^\s*(nome|paciente|registro|prontu[aá]rio|same|data de nasc\w*|data nasc\w*|nascimento|d\.?n\.?|cpf|rg|cns|cart[aã]o|nome da m[aã]e|m[aã]e|endere[cç]o|telefone)\b[^:\n]{0,25}:", re.I)
+    return "\n".join(l for l in (texto or "").splitlines() if not padrao.match(l)).strip()
+
+
+def reconhecer_laudo(texto):
+    """Sugere tipo, região e data sem usar a IA."""
+    tipos = [
+        (r"ecocardio", "Ecocardiograma"), (r"doppler", "Doppler"), (r"colonoscop", "Colonoscopia"),
+        (r"endoscop|esofagogastro", "Endoscopia"), (r"resson[aâ]ncia", "Ressonância"), (r"tomografi", "Tomografia"),
+        (r"ultrass?on|ultra-?som|ecografi|\busg\b", "Ultrassonografia"), (r"eletrocardio|\becg\b", "ECG"),
+        (r"radiografi|raios?[- ]?x\b", "Radiografia"),
+    ]
+    tipo = "Outro"
+    for trecho in (texto[:600], texto):
+        tipo = next((t for padrao, t in tipos if re.search(padrao, trecho, re.I)), "Outro")
+        if tipo != "Outro":
+            break
+    m = re.search(
+        r"(?:tomografia(?: computadorizada)?|ultrass?onografia|resson[aâ]ncia(?: nuclear)? magn[eé]tica|radiografia|ecografia|doppler(?: colorido)?)"
+        r"[ \t]+(?:de |do |da |dos |das )([^\n.:;]{3,40})", texto, re.I,
+    )
+    regiao = m.group(1).strip().lower() if m else ""
+    linhas = [l for l in texto.splitlines() if not re.search(r"nasc", l, re.I)]
+    preferidas = [l for l in linhas if re.search(r"data do exame|realiza|atendimento|coleta|emiss|data\s*:", l, re.I)]
+    data = None
+    for l in preferidas + linhas:
+        m = re.search(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b", l)
+        if m:
+            data = parse_dt(m.group(0))
+            if data:
+                break
+    return tipo, regiao, data.date() if data else None
+
+
+def ler_laudo_pdf(arquivo):
+    """Texto do laudo e mensagem de erro. PDF com texto é lido na hora; imagem vai para a IA."""
+    try:
+        leitor = PdfReader(arquivo)
+        if leitor.is_encrypted and not leitor.decrypt(""):
+            return "", "Este PDF é protegido por senha. Use Imprimir > Salvar como PDF e envie a cópia."
+        texto = "\n".join((pg.extract_text() or "").strip() for pg in leitor.pages).strip()
+    except Exception as e:
+        return "", f"Não consegui abrir este PDF: {e}"
+    if len(texto) >= 200:
+        return limpar_identificacao(texto), ""
+    area, ultimo = st.empty(), None
+    prompt = ("Transcreva o laudo deste exame, com a data do exame, o nome do exame, os achados e a conclusão, sem resumir nem inventar. "
+              "Não transcreva nome, registro, data de nascimento nem outros dados de identificação do paciente.")
+    pdf = types.Part.from_bytes(data=arquivo.getvalue(), mime_type="application/pdf")
+    for modelo in MODELOS_RAPIDOS:
+        lido = ""
+        try:
+            for parte in client.models.generate_content_stream(model=modelo, contents=[prompt, pdf], config=config_gemini(modelo, False)):
+                lido += parte.text or ""
+                area.markdown(lido)
+            if lido.strip():
+                area.empty()
+                return limpar_identificacao(lido), ""
+        except Exception as e:
+            ultimo = e
+    area.empty()
+    return "", f"A IA não conseguiu ler o PDF agora: {ultimo}"
+
+
+def guardar_imagem(p, dados, tipo, regiao, dia, laudo):
+    iid = f"img_{int(time.time()*1000)}"
+    p["imagens"].append({"id": iid, "tipo": tipo, "regiao": regiao.strip(),
+                         "data": dia.strftime("%d/%m/%Y"), "laudo": laudo, "analise": ""})
+    p["evolucao_imagem"] = ""
+    if salvar_dados(dados):
+        st.session_state["gerar_img"] = iid
+        return True
+    return False
+
+
+def gerar_evolucao_imagem(p):
+    res = escrever_gemini(
+        "Escreva a evolução dos exames de imagem em no máximo 150 palavras, em ordem de data. Primeiro, um tópico por exame: "
+        "data, exame e achado principal. Depois, um parágrafo 'Comparação:' dizendo o que surgiu, mudou, persistiu ou resolveu. "
+        "Só compare exames que avaliem a mesma região; se não forem comparáveis, diga. Não acrescente achados. "
+        f"{REGRAS_IA}\n\nLaudos:\n{texto_imagens_ia(p)}"
+    )
+    if res:
+        p["evolucao_imagem"] = res
+    return bool(res)
+
+
+def importar_laudo_pdf(p, dados):
+    pid = p["id"]
+    n = st.session_state.get(f"n_img_{pid}", 0)
+    with st.expander("Adicionar laudo por PDF", expanded=True):
+        arq = st.file_uploader("PDF do laudo", type=["pdf"], key=f"up_img_{pid}_{n}", label_visibility="collapsed")
+        if not arq:
+            return
+        chave = f"lido_img_{pid}_{n}_{arq.name}_{arq.size}"
+        if chave not in st.session_state:
+            st.session_state[chave] = ler_laudo_pdf(arq)
+        texto, erro = st.session_state[chave]
+        if erro:
+            st.warning(erro)
+            if st.button("Tentar de novo", key=f"re_{chave}"):
+                st.session_state.pop(chave)
+                st.rerun()
+            return
+        tipo, regiao, data = reconhecer_laudo(texto)
+        with st.form(f"form_{chave}"):
+            st.caption("Confira os campos e o texto antes de salvar. Apague qualquer dado que identifique o paciente.")
+            if not data:
+                st.caption("Não achei a data no laudo: confira o campo de data.")
+            c1, c2, c3 = st.columns(3)
+            tipo = c1.selectbox("Exame", TIPOS_IMAGEM, index=TIPOS_IMAGEM.index(tipo))
+            regiao = c2.text_input("Região", value=regiao)
+            dia = c3.date_input("Data do exame", value=data or hoje(), format="DD/MM/YYYY")
+            laudo = st.text_area("Laudo lido do PDF", value=texto, height=220)
+            if st.form_submit_button("Salvar laudo", type="primary") and laudo.strip():
+                if guardar_imagem(p, dados, tipo, regiao, dia, laudo.strip()):
+                    st.session_state[f"n_img_{pid}"] = n + 1
+                    st.rerun()
+
+
 def analisar_imagem(p, dados, item):
     res = escrever_gemini(
-        "Analise o laudo abaixo para uma estudante de medicina, de forma didática e curta (até 300 palavras). Formato:\n"
+        "Analise o laudo abaixo para uma estudante de medicina, de forma didática e curta (até 180 palavras). Formato:\n"
         "### Síntese do laudo\n(os achados que importam, em tópicos)\n"
         "### Descrição clínica\n(um parágrafo pronto para o prontuário, ligando o exame ao quadro do paciente)\n"
         "### Interpretação\n(o que os achados significam, hipóteses, o que o exame não responde e o próximo passo a discutir)\n"
         f"Não acrescente achados que não estejam no laudo nem use o nome do paciente. {REGRAS_IA}\n\n"
         f"Exame: {item['tipo']} {item.get('regiao','')} em {item.get('data','')}\nLaudo:\n{item['laudo']}\n\n"
-        f"Admissão: {p.get('admissao','')[:6000]}\nEvoluções: {p.get('evolucao_livre','')[-6000:]}"
-        + contexto_fontes(dados, item["laudo"])
+        f"Admissão: {p.get('admissao','')[:2500]}\nEvoluções: {p.get('evolucao_livre','')[-2000:]}"
+        + contexto_fontes(dados, item["laudo"])[:4000]
     )
     if res:
         item["analise"] = res
@@ -1190,33 +1313,39 @@ def analisar_imagem(p, dados, item):
 
 def tela_imagem(p, dados):
     pid = p["id"]
-    with st.expander("+ Novo exame de imagem", expanded=not p["imagens"]):
+    importar_laudo_pdf(p, dados)
+    with st.expander("Digitar ou colar um laudo"):
         with st.form(f"img_{pid}", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
             tipo = c1.selectbox("Exame", TIPOS_IMAGEM)
             regiao = c2.text_input("Região (ex.: abdome e pelve)")
             dia = c3.date_input("Data do exame", value=hoje(), format="DD/MM/YYYY")
             laudo = st.text_area("Descrição do laudo", height=200)
-            pdf = st.file_uploader("Ou envie o laudo em PDF", type=["pdf"])
             if st.form_submit_button("Salvar e gerar síntese", type="primary"):
-                texto = laudo.strip()
-                if not texto and pdf:
-                    texto = "\n".join(t for _, t in paginas_pdf(pdf)).strip()
-                if not texto:
-                    st.warning("Escreva o laudo. Se o PDF for escaneado, o texto não é lido: digite ou cole.")
-                else:
-                    iid = f"img_{int(time.time()*1000)}"
-                    p["imagens"].append({"id": iid, "tipo": tipo, "regiao": regiao.strip(),
-                                         "data": dia.strftime("%d/%m/%Y"), "laudo": texto, "analise": ""})
-                    if salvar_dados(dados):
-                        st.session_state["gerar_img"] = iid
-                        st.rerun()
+                if not laudo.strip():
+                    st.warning("Escreva o laudo.")
+                elif guardar_imagem(p, dados, tipo, regiao, dia, laudo.strip()):
+                    st.rerun()
 
     novo = st.session_state.pop("gerar_img", None)
     for item in p["imagens"]:
         if item["id"] == novo:
             with st.container(border=True):
                 if analisar_imagem(p, dados, item):
+                    salvar_dados(dados)
+                    if len(p["imagens"]) > 1:
+                        st.markdown("**Evolução dos exames de imagem**")
+                        if gerar_evolucao_imagem(p):
+                            salvar_dados(dados)
+                    st.rerun()
+
+    if len(p["imagens"]) > 1:
+        with st.container(border=True):
+            st.markdown("**Evolução dos exames de imagem**")
+            if p.get("evolucao_imagem"):
+                st.markdown(p["evolucao_imagem"])
+            if st.button("Atualizar evolução" if p.get("evolucao_imagem") else "Gerar evolução", key=f"evimg_{pid}"):
+                if gerar_evolucao_imagem(p):
                     salvar_dados(dados); st.rerun()
 
     ordenadas = sorted(p["imagens"], key=lambda x: parse_dt(x.get("data")) or datetime.min, reverse=True)
@@ -1232,9 +1361,11 @@ def tela_imagem(p, dados):
                 laudo = st.text_area("Laudo", value=item["laudo"], height=220, key=f"ld_{iid}")
                 if st.button("Salvar laudo", key=f"sl_{iid}"):
                     item["laudo"], item["analise"] = laudo.strip(), ""
+                    p["evolucao_imagem"] = ""
                     salvar_dados(dados); st.rerun()
                 if st.checkbox("Quero excluir este exame", key=f"xi_{iid}") and st.button("Excluir", key=f"di_{iid}"):
                     p["imagens"] = [x for x in p["imagens"] if x is not item]
+                    p["evolucao_imagem"] = ""
                     salvar_dados(dados); st.rerun()
     if p["imagens"]:
         st.caption("Texto gerado por IA: confira sempre com o laudo original.")
@@ -1593,6 +1724,94 @@ def _parse_iso_date(val):
         return None
 
 
+def chave_aulas(bloco, aulas):
+    # assuntos que dividem o mesmo módulo de aulas compartilham as marcações
+    return f"{bloco}|{uuid5(NAMESPACE_URL, chr(10).join(aulas)).hex[:10]}"
+
+
+def proxima_revisao_aula(reg):
+    passo = INTERVALOS.get(reg.get("dificuldade"))
+    feitas = reg.get("revisoes", [])
+    base = max(feitas) if feitas else reg.get("vi_em")
+    if not passo or not base or not reg.get("vi_em"):
+        return None
+    return date.fromisoformat(base) + timedelta(days=passo)
+
+
+def aulas_vencidas(dados, bloco, aulas):
+    status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
+    datas = [proxima_revisao_aula(status.get(a, {})) for a in aulas]
+    return [d for d in datas if d and d <= hoje()]
+
+
+def limpar_assunto(dados, chave):
+    dados["cronograma"].pop(chave, None)
+    for prefixo in ("vi_", "li_", "dif_", "dvi_", "conf_"):
+        st.session_state.pop(prefixo + chave, None)
+    salvar_dados(dados)
+
+
+def limpar_aulas(dados, chave, ck):
+    dados.get("aulas_status", {}).pop(ck, None)
+    st.session_state[f"v_{ck}"] = st.session_state.get(f"v_{ck}", 0) + 1
+    st.session_state.pop(f"confa_{chave}", None)
+    salvar_dados(dados)
+
+
+def tabela_aulas(dados, chave, bloco, aulas):
+    ck = chave_aulas(bloco, aulas)
+    status = dados.get("aulas_status", {}).get(ck, {})
+    dia = hoje().isoformat()
+    linhas = []
+    for a in aulas:
+        x = status.get(a, {})
+        linhas.append({
+            "Aula": a.removeprefix("Videoaulas: "), "Assisti": bool(x.get("vi_em")), "Resumo": bool(x.get("resumo")),
+            "Anotei": bool(x.get("anotacoes")), "Dificuldade": x.get("dificuldade") or "—",
+            "Revisei": dia in x.get("revisoes", []), "Nº rev.": len(x.get("revisoes", [])),
+            "Próxima": f"{proxima_revisao_aula(x):%d/%m/%y}" if proxima_revisao_aula(x) else "—",
+        })
+    versao = st.session_state.get(f"v_{ck}", 0)
+    with st.form(f"form_aulas_{chave}"):
+        st.caption("Marque o que fez e clique em Salvar aulas. 'Revisei' vale para hoje. A próxima revisão depende da dificuldade: "
+                   "fácil 30 dias, médio 15, difícil 7.")
+        ed = st.data_editor(
+            pd.DataFrame(linhas), hide_index=True, height="content", width="stretch", key=f"ed_aulas_{chave}_{versao}",
+            disabled=["Aula", "Nº rev.", "Próxima"],
+            column_config={
+                "Aula": st.column_config.TextColumn(width=280),
+                "Assisti": st.column_config.CheckboxColumn(width=75),
+                "Resumo": st.column_config.CheckboxColumn(width=80),
+                "Anotei": st.column_config.CheckboxColumn(width=75, help="Fiz anotações"),
+                "Dificuldade": st.column_config.SelectboxColumn(options=["—", *INTERVALOS], width=100),
+                "Revisei": st.column_config.CheckboxColumn(width=75, help="Revisei hoje"),
+                "Nº rev.": st.column_config.NumberColumn(width=75, help="Quantas revisões já fiz"),
+                "Próxima": st.column_config.TextColumn(width=80, help="Data da próxima revisão"),
+            },
+        )
+        if st.form_submit_button("Salvar aulas", type="primary"):
+            novo = dict(status)
+            for a, linha in zip(aulas, ed.to_dict("records")):
+                x = dict(status.get(a, {}))
+                revisou = bool(linha["Revisei"])
+                # quem revisou a aula já a assistiu
+                x["vi_em"] = (x.get("vi_em") or dia) if linha["Assisti"] or revisou else None
+                x["resumo"], x["anotacoes"] = bool(linha["Resumo"]), bool(linha["Anotei"])
+                x["dificuldade"] = linha["Dificuldade"] if linha["Dificuldade"] in INTERVALOS else None
+                feitas = [d for d in x.get("revisoes", []) if d != dia]
+                x["revisoes"] = feitas + [dia] if revisou else feitas
+                if any(x.values()):
+                    novo[a] = x
+                else:
+                    novo.pop(a, None)
+            dados.setdefault("aulas_status", {})[ck] = novo
+            if salvar_dados(dados):
+                st.session_state[f"v_{ck}"] = versao + 1
+                st.rerun()
+    if status and st.checkbox("Quero apagar as marcações das aulas deste módulo", key=f"confa_{chave}"):
+        st.button("Apagar marcações das aulas", key=f"limpara_{chave}", on_click=limpar_aulas, args=(dados, chave, ck))
+
+
 def cartao_assunto(dados, chave, bloco, nome, aulas):
     reg = dados["cronograma"].get(chave, {})
     with st.container(border=True):
@@ -1620,46 +1839,7 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
             st.caption("Marque que viu o conteúdo e escolha a dificuldade para criar as datas de revisão.")
 
         feitas = reg.get("revisoes", [])
-        desempenho = reg.get("desempenho_revisoes", {})
-        if datas:
-            with st.expander("Registrar questões desta revisão"):
-                novos_desempenhos = dict(desempenho) if isinstance(desempenho, dict) else {}
-                opcoes_rev = list(range(1, len(datas) + 1))
-
-                def rotulo_rev(n):
-                    d_rev, feita = datas[n - 1]
-                    marca = " ✓" if feita else " (prevista)"
-                    return f"R{n} · {d_rev:%d/%m/%Y}{marca}"
-
-                n_sel = st.selectbox("Revisão", opcoes_rev, format_func=rotulo_rev, key=f"sel_rev_{chave}")
-                data_rev, _ = datas[n_sel - 1]
-                anterior = novos_desempenhos.get(str(n_sel), {})
-
-                with st.form(f"desempenho_{chave}_{n_sel}"):
-                    dcol, qcol, ecol, pcol = st.columns([1.2, 1, 1, 1.2])
-                    data_salva = _parse_iso_date(anterior.get("data")) or data_rev
-                    data_q = dcol.date_input("Dia que fiz", value=data_salva, format="DD/MM/YYYY")
-                    acertos_q = qcol.number_input("Acertos", min_value=0, step=1, value=int(anterior.get("acertos", 0) or 0))
-                    erros_q = ecol.number_input(
-                        "Erros", min_value=0, step=1,
-                        value=int(anterior.get("erros", max(int(anterior.get("questoes", 0) or 0) - int(anterior.get("acertos", 0) or 0), 0)) or 0),
-                    )
-                    total_q = int(acertos_q) + int(erros_q)
-                    percentual_q = (int(acertos_q) / total_q * 100) if total_q else 0
-                    pcol.caption(f"Total: {total_q} · Acertos: {percentual_q:.1f}%")
-
-                    if st.form_submit_button("Salvar desempenho"):
-                        novos_desempenhos[str(n_sel)] = {
-                            "data": data_q.isoformat(),
-                            "questoes": total_q,
-                            "acertos": int(acertos_q),
-                            "erros": int(erros_q),
-                            "percentual": round(percentual_q, 1),
-                        }
-                        reg["desempenho_revisoes"] = novos_desempenhos
-                        salvar_dados(dados)
-                        st.success(f"Desempenho de R{n_sel} salvo.")
-                        st.rerun()
+        st.caption("Para lançar questões feitas, use a parte 'Desempenho nas questões', abaixo da tabela.")
 
         c1, c2, c3 = st.columns(3)
         if c1.button("Revisei hoje", key=f"rev_{chave}", type="primary",
@@ -1668,17 +1848,129 @@ def cartao_assunto(dados, chave, bloco, nome, aulas):
             salvar_dados(dados); st.rerun()
         if c2.button("Desfazer última revisão", key=f"des_{chave}", disabled=not feitas):
             reg["revisoes"] = feitas[:-1]
-            if isinstance(reg.get("desempenho_revisoes"), dict):
-                reg["desempenho_revisoes"].pop(str(len(feitas)), None)
             salvar_dados(dados); st.rerun()
+        if reg and st.checkbox("Quero apagar as marcações deste assunto", key=f"conf_{chave}"):
+            st.button("Apagar marcações (vi, li, dificuldade e revisões)", key=f"limpar_{chave}",
+                      on_click=limpar_assunto, args=(dados, chave))
         link = link_google_agenda(nome, reg)
         if link:
             c3.link_button("Pôr no Google Agenda", link)
-        if st.toggle(f"Ver as {len(aulas)} aulas", key=f"aulas_{chave}"):
-            st.markdown("\n".join(f"- {a}" for a in aulas))
+        status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
+        assistidas = sum(1 for a in aulas if status.get(a, {}).get("vi_em"))
+        if st.toggle(f"Acompanhar as {len(aulas)} aulas deste módulo ({assistidas} assistidas)", key=f"aulas_{chave}"):
+            tabela_aulas(dados, chave, bloco, aulas)
+
+
+def migrar_questoes(dados):
+    """Passa os lançamentos antigos (um por revisão) para a lista única de questões feitas."""
+    lista = dados.setdefault("registro_questoes", [])
+    mudou = False
+    for chave, reg in dados.get("cronograma", {}).items():
+        antigos = reg.pop("desempenho_revisoes", None)
+        if antigos is None:
+            continue
+        mudou = True
+        for n, item in (antigos.items() if isinstance(antigos, dict) else []):
+            total = int(item.get("questoes", 0) or 0)
+            if total:
+                lista.append({"id": f"antigo_{chave}_{n}", "chave": chave, "data": item.get("data") or hoje().isoformat(),
+                              "questoes": total, "acertos": int(item.get("acertos", 0) or 0)})
+    if mudou:
+        salvar_dados(dados)
+
+
+def painel_questoes(dados, area, itens_area):
+    lista = dados.setdefault("registro_questoes", [])
+    nomes = {f"{bloco}|{nome}": f"{bloco} · {nome}" for bloco, nome, _ in itens_area}
+    st.subheader("Desempenho nas questões")
+    n = st.session_state.get("n_questoes", 0)
+
+    with st.form(f"novas_questoes_{area}_{st.session_state.get('n_questoes', 0)}"):
+        st.markdown("**Lançar questões feitas**")
+        assunto = st.selectbox("Assunto", list(nomes), format_func=nomes.get, index=None,
+                               placeholder="Escolha o assunto", key=f"q_assunto_{area}_{n}")
+        c1, c2, c3 = st.columns(3)
+        dia = c1.date_input("Dia que fiz", value=hoje(), format="DD/MM/YYYY", key=f"q_dia_{area}_{n}")
+        total = c2.number_input("Questões feitas", min_value=0, step=1, key=f"q_total_{area}_{n}")
+        acertos = c3.number_input("Acertos", min_value=0, step=1, key=f"q_acertos_{area}_{n}")
+        adicionar = st.form_submit_button("Adicionar", type="primary")
+    if adicionar:
+        if not assunto or not total:
+            st.warning("Escolha o assunto e informe quantas questões fez.")
+        elif acertos > total:
+            st.warning("Os acertos não podem passar do número de questões.")
+        else:
+            lista.append({"id": f"qf_{int(time.time()*1000)}", "chave": assunto, "data": dia.isoformat(),
+                          "questoes": int(total), "acertos": int(acertos)})
+            if salvar_dados(dados):
+                st.session_state["n_questoes"] = n + 1
+                st.rerun()
+
+    da_area = sorted((x for x in lista if x.get("chave") in nomes), key=lambda x: (x.get("data", ""), nomes[x["chave"]]))
+    total_q = sum(x["questoes"] for x in da_area)
+    total_a = sum(x["acertos"] for x in da_area)
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Questões feitas", total_q)
+    m2.metric("Acertos", total_a)
+    m3.metric("Erros", total_q - total_a)
+    m4.metric("Taxa de acerto", f"{total_a / total_q * 100:.1f}%" if total_q else "—")
+
+    if not da_area:
+        st.info(f"Nenhuma questão lançada em {area} ainda.")
+        return
+
+    st.markdown("**Por assunto**")
+    resumo = []
+    for chave, rotulo in nomes.items():
+        do_assunto = [x for x in da_area if x["chave"] == chave]
+        if do_assunto:
+            q, a = sum(x["questoes"] for x in do_assunto), sum(x["acertos"] for x in do_assunto)
+            resumo.append({"Assunto": rotulo, "Questões": q, "Acertos": a, "Erros": q - a,
+                           "Acertos (%)": f"{a / q * 100:.1f}%"})
+    st.dataframe(pd.DataFrame(resumo), hide_index=True, height="content", width="stretch",
+                 column_config={"Assunto": st.column_config.TextColumn(width=280)})
+
+    st.markdown("**Lançamentos** (clique em uma célula para corrigir; marque 'Apagar' para excluir)")
+    versao = st.session_state.get("v_questoes", 0)
+    linhas = [{"Apagar": False, "Data": _parse_iso_date(x.get("data")), "Assunto": nomes[x["chave"]],
+               "Questões": x["questoes"], "Acertos": x["acertos"]} for x in da_area]
+    with st.form(f"editar_questoes_{area}"):
+        ed = st.data_editor(
+            pd.DataFrame(linhas), hide_index=True, height="content", width="stretch", key=f"ed_q_{area}_{versao}",
+            column_config={
+                "Apagar": st.column_config.CheckboxColumn(width=75),
+                "Data": st.column_config.DateColumn(format="DD/MM/YYYY", width=110, required=True),
+                "Assunto": st.column_config.SelectboxColumn(options=list(nomes.values()), width=280, required=True),
+                "Questões": st.column_config.NumberColumn(min_value=1, step=1, width=90, required=True),
+                "Acertos": st.column_config.NumberColumn(min_value=0, step=1, width=80, required=True),
+            },
+        )
+        salvar = st.form_submit_button("Salvar alterações")
+    if salvar:
+        por_rotulo = {v: k for k, v in nomes.items()}
+        apagar, problema = set(), False
+        for x, linha in zip(da_area, ed.to_dict("records")):
+            if linha["Apagar"]:
+                apagar.add(x["id"])
+                continue
+            q, a = int(linha["Questões"]), int(linha["Acertos"])
+            if a > q:
+                problema = True
+                continue
+            d = linha["Data"]
+            x.update(data=d.isoformat()[:10] if pd.notna(d) else x["data"], chave=por_rotulo[linha["Assunto"]],
+                     questoes=q, acertos=a)
+        dados["registro_questoes"] = [x for x in lista if x["id"] not in apagar]
+        if salvar_dados(dados):
+            st.session_state["v_questoes"] = versao + 1
+            if problema:
+                st.warning("Há linha com mais acertos do que questões: ela não foi alterada.")
+            else:
+                st.rerun()
 
 
 def tela_cronograma(dados):
+    migrar_questoes(dados)
     registros = dados["cronograma"]
     todos = {}
     for area_nome, itens in CRONOGRAMA.items():
@@ -1694,11 +1986,23 @@ def tela_cronograma(dados):
         pend = [d for d, feita in datas_revisao(reg) if not feita]
         if k in todos and pend and pend[0] <= hoje():
             vencidas.append((pend[0], k))
-    with st.expander(f"Para revisar hoje ({len(vencidas)})", expanded=bool(vencidas)):
+    modulos, vistos_mod = [], set()
+    for k, (area_k, bloco_k, nome_k, aulas_k) in todos.items():
+        ck = chave_aulas(bloco_k, aulas_k)
+        atrasadas = aulas_vencidas(dados, bloco_k, aulas_k)
+        if atrasadas and ck not in vistos_mod:
+            vistos_mod.add(ck)
+            modulos.append((area_k, nome_k, k, len(atrasadas)))
+    total = len(vencidas) + sum(m[3] for m in modulos)
+    with st.expander(f"Para revisar hoje ({total})", expanded=bool(total)):
         for d, k in sorted(vencidas):
             area, bloco, nome, _ = todos[k]
             st.button(f"{area}: {nome} (desde {d:%d/%m})", key=f"hoje_{k}",
                       on_click=lambda a=area, c=k: st.session_state.update(area_crono=a, assunto_aberto=c))
+        for area_m, nome_m, k, qtd in modulos:
+            st.button(f"{area_m}: {nome_m} ({qtd} aula(s) para revisar)", key=f"hojea_{k}",
+                      on_click=lambda a=area_m, c=k: st.session_state.update(
+                          {"area_crono": a, "assunto_aberto": c, f"aulas_{c}": True}))
     com_datas = [(k, todos[k][2], r) for k, r in registros.items() if k in todos and datas_agenda(r)]
     if com_datas:
         st.download_button("Baixar todas as revisões para o Google Agenda (.ics)", arquivo_agenda(com_datas),
@@ -1732,13 +2036,16 @@ def tela_cronograma(dados):
     st.caption("Acompanhamento do conteúdo e das datas das revisões.")
 
     linhas_assuntos = []
-    for bloco, nome, _ in itens_area:
+    for bloco, nome, aulas_i in itens_area:
+        status_i = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas_i), {})
+        assistidas_i = sum(1 for x in aulas_i if status_i.get(x, {}).get("vi_em"))
         reg = registros.get(f"{bloco}|{nome}", {})
         datas = datas_revisao(reg)
         linha = {
             "Assunto": f"{bloco} · {nome}",
             "Vi e resumi": bool(reg.get("vi_em")),
             "Li o resumo": bool(reg.get("li_em")),
+            "Aulas": f"{assistidas_i}/{len(aulas_i)}",
             "Dificuldade": reg.get("dificuldade") or "—",
         }
         for n in range(1, TOTAL_REVISOES + 1):
@@ -1752,6 +2059,7 @@ def tela_cronograma(dados):
         "Assunto": st.column_config.TextColumn("Assunto", width="medium"),
         "Vi e resumi": st.column_config.CheckboxColumn("Vi e resumi", width="small"),
         "Li o resumo": st.column_config.CheckboxColumn("Li o resumo", width="small"),
+        "Aulas": st.column_config.TextColumn("Aulas", width="small", help="Aulas assistidas no módulo"),
         "Dificuldade": st.column_config.TextColumn("Dificuldade", width="small"),
     }
     for n in range(1, TOTAL_REVISOES + 1):
@@ -1761,75 +2069,109 @@ def tela_cronograma(dados):
         hide_index=True, height="content", width="stretch", column_config=config_assuntos,
     )
 
-    st.subheader("Desempenho nas questões")
-    st.caption("Ordenado pelo dia em que as questões foram registradas.")
-    linhas_questoes = []
-    for bloco, nome, _ in itens_area:
-        reg = registros.get(f"{bloco}|{nome}", {})
-        datas = datas_revisao(reg)
-        desempenho = reg.get("desempenho_revisoes", {})
-        if not isinstance(desempenho, dict):
-            continue
-        for n in range(1, TOTAL_REVISOES + 1):
-            item = desempenho.get(str(n))
-            if not isinstance(item, dict):
-                continue
-            total_q = int(item.get("questoes", 0) or 0)
-            acertos_q = int(item.get("acertos", 0) or 0)
-            erros_q = max(total_q - acertos_q, 0)
-            if total_q == 0 and acertos_q == 0 and erros_q == 0:
-                continue
-            percentual_q = (acertos_q / total_q * 100) if total_q else 0
-            data_ref = _parse_iso_date(item.get("data")) or (datas[n - 1][0] if n <= len(datas) else date.min)
-            linhas_questoes.append({
-                "_ordem_data": data_ref,
-                "Data": data_ref.strftime("%d/%m/%Y") if data_ref != date.min else "—",
-                "Assunto": f"{bloco} · {nome}",
-                "Revisão": f"R{n}",
-                "Questões": total_q,
-                "Acertos": acertos_q,
-                "Erros": erros_q,
-                "Acertos (%)": f"{percentual_q:.1f}%" if total_q else "—",
-            })
+    painel_questoes(dados, area, itens_area)
 
-    linhas_questoes.sort(key=lambda x: (x["_ordem_data"], x["Assunto"], x["Revisão"]))
-    for x in linhas_questoes:
-        x.pop("_ordem_data", None)
 
-    total_questoes_area = sum(x["Questões"] for x in linhas_questoes)
-    total_acertos_area = sum(x["Acertos"] for x in linhas_questoes)
-    total_erros_area = sum(x["Erros"] for x in linhas_questoes)
-    pct_area = (total_acertos_area / total_questoes_area * 100) if total_questoes_area else 0
+# cronograma anual no modelo de 46 semanas; cada assunto aparece uma única vez
+SEMANAS = {
+    1: ['CIR 1|Conteúdo Compartilhado', 'INTRO 1|Orientações Iniciais no APP', 'NEF 1|Glomerulopatias I (Nefrítica / Alterações Assintomáticas / GNRP)', 'CIR 1|Trauma I - Avaliação Inicial e Trauma de Tórax'],
+    2: ['NEF 1|Glomerulopatias II (Síndrome Nefrótica / Glomerulopatias nas Desordens Sistêmicas)', 'CIR 1|Trauma II - Trauma de Abdome / Pelve e TCE'],
+    3: ['ATB 1|Antibioticoterapia', 'GIN 1|Ciclo Menstrual e Anticoncepção'],
+    4: ['GIN 1|Amenorreia e Ovário Policístico', 'NEF 2|Distúrbio Hidroeletrolítico'],
+    5: ['NEF 2|Distúrbio Ácido-Básico', 'OBS 1|Diagnóstico de Gravidez', 'OBS 1|Modificações do Organismo Materno e Pré-Natal'],
+    6: ['PRE 1|Medidas de Saúde Coletiva', 'NEF 3|Insuficiência Renal'],
+    7: ['PRE 2|Estudos Epidemiológicos', 'PED 1|Neonatologia I'],
+    8: ['PED 1|Neonatologia II', 'CIR 2|Urologia'],
+    9: ['REU 1|Introdução à Reumatologia / Artrites (Artrite Reumatoide / Espondiloartropatias Soronegativas)', 'PRE 2|Epidemiologia Clínica'],
+    10: ['OBS 2|Assistência Clínica ao Parto e Parto Prematuro', 'REU 2|Colagenoses'],
+    11: ['PRE 3|Vigilância da Saúde', 'PRE 3|Saúde do Trabalhador', 'PRE 3|Ética Médica'],
+    12: ['PED 2|Aleitamento Materno', 'REU 2|Vasculites'],
+    13: ['REU 1|Gota', 'REU 1|Febre Reumática', 'CIR 3|Preparo Pré-Operatório / Risco Cirúrgico e Complicações em Cirurgia'],
+    14: ['HEM 1|Anemias I - Introdução / Ferropriva / Doença Crônica / Megaloblástica', 'CIR 3|Hérnias da Parede Abdominal'],
+    15: ['HEM 1|Anemia II - Introdução às Anemias Hemolíticas Anemia Falciforme', 'PED 2|Crescimento e Desenvolvimento Normais. Puberdade Normal. Dever de Casa Puberdade Precoce'],
+    16: ['HEM 2|Leucemias Agudas e Crônicas', 'HEM 2|Linfomas e Mieloma Múltiplo'],
+    17: ['HEM 2|Distúrbios da Hemostasia', 'GIN 2|Sangramento Uterino Anormal', 'GIN 2|Endometriose e Infertilidade'],
+    18: ['GAS 1|Doenças do Esôfago', 'GAS 1|Doenças do Estômago'],
+    19: ['GAS 2|Doenças Clínicas do Intestino', 'GAS 2|Doenças Cirúrgicas do Intestino I - Vascular e Obstrução'],
+    20: ['OBS 3|Sangramentos na Gravidez Parte I', 'GAS 2|Doenças Cirúrgicas do Intestino II - Diverticulose / Polipose / Câncer e Apendicite Aguda'],
+    21: ['GAS 3|Conteúdo Compartilhado', 'GAS 3|Pancreatite Aguda e Crônica', 'GAS 3|Câncer de Pâncreas', 'OBS 3|Sangramentos na Gravidez Parte II e Doença Hemolítica Perinatal'],
+    22: ['HEP 1|Introdução à Hepatologia', 'HEP 1|Hepatites Virais', 'CIR 2|Cicatrização de Feridas e Queimaduras'],
+    23: ['HEP 2|Cirrose e suas Complicações / Hipertensão Porta (Tratamento Clínico e Cirúrgico) / Ascite', 'HEP 2|Cirrose e suas Causas'],
+    24: ['GIN 3|Climatério', 'GIN 3|Distopia e Incontinência Urinária', 'GAS 3|Doença das Vias Biliares'],
+    25: ['CAR 1|Arritmias I (Taquiarritmias)', 'PED 3|Distúrbios do Crescimento Desnutrição e Baixa Estatura'],
+    26: ['PED 3|Imunização', 'CAR 1|Arritmias II (Bradiarritmias)', 'CAR 1|PCR'],
+    27: ['GIN 4|Doença das Mamas e Ovários', 'CAR 2|Insuficiência Cardíaca'],
+    28: ['CAR 2|Hipertensão Arterial Sistêmica', 'CAR 2|Crise Hipertensiva', 'CAR 2|Valvopatias'],
+    29: ['CAR 3|Doença Arterial Coronariana IAM e Angina', 'PED 4|Diarreia Aguda e Desidratação na Infância'],
+    30: ['GIN 5|Lesões Precursoras / Câncer de Colo Uterino e Endométrio', 'END 1|Tireoide'],
+    31: ['PRE 4|SUS I - Evolução Histórica / Legislação e Financiamento', 'PRE 4|SUS II - Atenção Básica'],
+    32: ['PED 4|Infecções Respiratórias Agudas (Parte I)', 'END 1|Doenças da Suprarrenal'],
+    33: ['PED 4|Infecções Respiratórias Agudas (Parte II)', 'END 2|Diabetes Mellitus'],
+    34: ['PNE 1|Asma e DPOC', 'OBS 4|Distúrbios Hipertensivos da Gestação', 'OBS 4|Diabetes e Gemelaridade'],
+    35: ['PNE 1|Câncer de Pulmão', 'PNE 1|TEP', 'PED 5|Nefrologia Pediátrica'],
+    36: ['PNE 2|Conteúdo Compartilhado', 'PNE 2|Tuberculose', 'PNE 2|Pneumonia e Complicações'],
+    37: ['INF 1|AIDS', 'OBS 5|Sofrimento Fetal / Avaliação da Vitalidade Fetal / Fórcipe e Puerpério'],
+    38: ['INF 2|Endocardite Infecciosa Meningite', 'INF 2|Parasitoses Intestinais'],
+    39: ['INF 3|Síndromes Febris', 'GIN 6|IST'],
+    40: ['NEU 1|Conteúdo Compartilhado', 'NEU 1|Neurologia I (Cefaleias / Epilepsias)', 'NEU 1|Neurologia II (Síndromes Neurológicas e AVE)'],
+    41: ['NEU 1|Neurologia III (Polineuropatias / Demência / Parkinson)', 'PED 5|Doenças Exantemáticas na Infância'],
+    42: ['OFT 1|Oftalmologia', 'CIR 4|Conteúdo Compartilhado', 'CIR 4|Especialidade Cirúrgica - Parte I'],
+    43: ['CIR 4|Especialidade Cirúrgica - Parte II', 'CIR 2|Cirurgia Pediátrica', 'ANAT 1|Anatomia'],
+    44: ['PSI 1|Conteúdo Compartilhado', 'PSI 1|Psiquiatria I', 'PSI 1|Psiquiatria II'],
+    45: ['DER 1|Conteúdo Compartilhado', 'DER 1|Dermatologia I', 'DER 1|Dermatologia II'],
+    46: ['ORT 1|Conteúdo Compartilhado', 'ORT 1|Ortopedia I', 'ORT 1|Ortopedia II'],
+}
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Questões feitas", total_questoes_area)
-    m2.metric("Acertos", total_acertos_area)
-    m3.metric("Erros", total_erros_area)
-    m4.metric("Taxa de acerto", f"{pct_area:.1f}%" if total_questoes_area else "—")
 
-    if linhas_questoes:
-        config_questoes = {
-            "Data": st.column_config.TextColumn("Data", width="small"),
-            "Assunto": st.column_config.TextColumn("Assunto", width="large"),
-            "Revisão": st.column_config.TextColumn("Revisão", width="small"),
-            "Questões": st.column_config.NumberColumn("Questões", width="small", format="%d"),
-            "Acertos": st.column_config.NumberColumn("Acertos", width="small", format="%d"),
-            "Erros": st.column_config.NumberColumn("Erros", width="small", format="%d"),
-            "Acertos (%)": st.column_config.TextColumn("Acertos (%)", width="small"),
-        }
-        st.dataframe(
-            pd.DataFrame(linhas_questoes),
-            hide_index=True, height="content", width="stretch", column_config=config_questoes,
-        )
-    else:
-        st.info("Nenhuma questão contabilizada ainda. Registre acertos e erros no cartão do assunto após resolver questões em outra plataforma; esta tabela será atualizada automaticamente.")
+def tela_anual(dados):
+    registros = dados["cronograma"]
+    info = {}
+    for itens in CRONOGRAMA.values():
+        for bloco, original, aulas in itens:
+            for nome in separar_assuntos_compostos(original):
+                info[f"{bloco}|{nome}"] = (bloco, nome, aulas)
+    colocados = {k for v in SEMANAS.values() for k in v}
+    semanas = {**SEMANAS}
+    if set(info) - colocados:  # assunto incluído depois no cronograma não pode sumir
+        semanas["Sem semana"] = [k for k in info if k not in colocados]
+
+    linhas, planilha = [], ["Semana;Bloco;Assunto;Aulas do módulo;Aulas assistidas;Vi e resumi"]
+    for semana, chaves in semanas.items():
+        chaves = [k for k in chaves if k in info]
+        for i, k in enumerate(chaves):
+            bloco, nome, aulas = info[k]
+            status = dados.get("aulas_status", {}).get(chave_aulas(bloco, aulas), {})
+            assistidas = sum(1 for a in aulas if status.get(a, {}).get("vi_em"))
+            visto = bool(registros.get(k, {}).get("vi_em"))
+            celula = f'<td class="sem" rowspan="{len(chaves)}">{semana}</td>' if i == 0 else ""
+            linhas.append(
+                f'<tr class="{"ini" if i == 0 else ""}">{celula}<td><b>{html.escape(bloco)}</b> · {html.escape(nome)}</td>'
+                f'<td class="num">{assistidas}/{len(aulas)}</td><td class="num">{"✓" if visto else ""}</td></tr>'
+            )
+            planilha.append(";".join([str(semana), bloco, nome.replace(";", ","), str(len(aulas)), str(assistidas),
+                                      "sim" if visto else ""]))
+
+    st.caption(f"{len(SEMANAS)} semanas · {len(info)} assuntos. 'Aulas' mostra assistidas / total do módulo.")
+    st.download_button("Baixar para Excel (.csv)", "\n".join(planilha).encode("utf-8-sig"),
+                       file_name="cronograma_anual.csv", mime="text/csv")
+    st.markdown(
+        "<style>.anual{width:100%;border-collapse:collapse;background:#fff;font-size:0.95rem}"
+        ".anual th,.anual td{border:1px solid #ddd8ce;padding:6px 8px;color:#2b2a27;vertical-align:middle}"
+        ".anual th{background:#e4dfd5;text-align:left}.anual .sem{text-align:center;font-weight:700;background:#f0ece4;width:4.5rem}"
+        ".anual .num{text-align:center;white-space:nowrap;width:4rem}.anual tr.ini td{border-top:2px solid #a8a092}</style>"
+        '<table class="anual"><thead><tr><th>Semana</th><th>Assunto</th><th>Aulas</th><th>Visto</th></tr></thead>'
+        f"<tbody>{''.join(linhas)}</tbody></table>",
+        unsafe_allow_html=True,
+    )
 
 
 def tela_caderno(dados):
-    parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma"], default="Questões erradas",
+    parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma", "Cronograma anual"], default="Questões erradas",
                                  key="parte_caderno", label_visibility="collapsed")
     if parte == "Meu cronograma":
         tela_cronograma(dados)
+    elif parte == "Cronograma anual":
+        tela_anual(dados)
     else:
         tela_questoes(dados)
 
