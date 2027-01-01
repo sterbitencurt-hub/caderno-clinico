@@ -2217,13 +2217,225 @@ def tela_anual(dados):
     )
 
 
+# ---------------------------------------------------------------- Guias de assuntos por prova
+
+GUIAS_PROVA = {
+    "USP-SP · Incidência por especialidade": [
+        ("Cardiologia", "31 questões", [
+            "Arritmias e FA: anticoagulação, taquiarritmias, TSV, FA associada à IC",
+            "Insuficiência cardíaca: ajustes terapêuticos, recuperação de FE, ressincronização",
+            "SCA e dor torácica: ECG, reperfusão, diferenciais",
+            "Valvopatias e miocardite/pericardite: estenose aórtica/mitral, pós-valvoplastia, doenças da aorta",
+        ]),
+        ("Endocrinologia", "28 questões", [
+            "Tireoide: nódulos/TSH, tireoidite, hipotireoidismo subclínico, agranulocitose",
+            "Diabetes mellitus: CAD/EHH (sequência volume → K⁺ → insulina, transição para SC)",
+            "Adrenal e metabolismo ósseo: incidentaloma, insuficiência adrenal primária, osteoporose",
+        ]),
+        ("Pneumologia", "28 questões", [
+            "DPOC: escalonamento, corticoide inalatório pela eosinofilia, prevenção de exacerbações",
+            "Derrame pleural e TEP: critérios de Light, parapneumônico, tuberculoso, oncológico, probabilidade pós-teste",
+            "Complementares: asma, doenças intersticiais, espirometria, nódulo pulmonar",
+        ]),
+        ("Neurologia", "27 questões", [
+            "Doenças cerebrovasculares: AVC isquêmico/hemorrágico, reperfusão, anticoagulados/antiagregados, TVC",
+            "Cefaleias e dor facial: red flags e síndromes vestibulares",
+            "Distúrbios do movimento e expansão: Parkinson, distonia por antieméticos, sono REM, demências, neuromielite óptica",
+        ]),
+        ("Hematologia", "26 questões", [
+            "Discrasias plasmocitárias: mieloma, amiloidose AL, gamopatias",
+            "Hemograma, anemias e coagulação: esfregaço, von Willebrand, reversão de anticoagulantes, pancitopenia/SMD",
+        ]),
+        ("Medicina Intensiva e Emergência", "26 questões", [
+            "Ventilação mecânica: SDRA, estratégia protetora, PEEP, capnografia, desmame",
+            "Sepse, choque e suporte: vasopressores, PCR, POCUS, via aérea, neurointensivismo",
+        ]),
+        ("Infectologia", "26 questões", [
+            "HIV/SIDA: TARV, PrEP/PEP, neurocriptococose, tuberculose disseminada/latente",
+            "IRAS e multirresistência: culturas, CIM, infecção de cateter, endocardite, infecções fúngicas, sífilis",
+        ]),
+        ("Medicina Preventiva e Epidemiologia", "24 questões", [
+            "Bioestatística: NNT, HR/RR/OR, IC 95%, curva ROC, ITT vs. protocolo, leitura de artigos",
+            "Rastreamento e vacinação: colorretal, mama no idoso, pulmão, adulto/idoso",
+        ]),
+        ("Nefrologia", "20 questões", [
+            "Sódio e eletrólitos: hiponatremia medicamentosa, distúrbios ácido-base",
+            "Renal: LRA (em queda no recorte), DRC, glomerulopatias/síndrome nefrótica",
+        ]),
+        ("Reumatologia", "20 questões", [
+            "Vasculites: ANCA, crioglobulinemia, Takayasu",
+            "Artropatias e sistêmicas: AR, LES, gota, doença de Still, miopatias inflamatórias",
+        ]),
+        ("Geriatria e Cuidados Paliativos", "17 questões", [
+            "Cuidados paliativos: dor, dispneia, obstrução intestinal maligna",
+            "Envelhecimento: demências, iatrogenia/polifarmácia, delirium, quedas, avaliação geriátrica",
+        ]),
+        ("Oncologia", "17 questões", [
+            "Emergências e toxicidade: compressão medular, hipercalcemia, VCS, imunoterapia/QT, antiemese",
+            "Diagnóstico: neoplasia de origem indeterminada, imuno-histoquímica",
+        ]),
+        ("Gastroenterologia", "17 questões", [
+            "Trato digestivo: DII, diarreia crônica, doença celíaca, DRGE, esofagite eosinofílica, pancreatite aguda",
+        ]),
+        ("Áreas de menor incidência / em ascensão", "Complementares", [
+            "Hepatologia: complicações da cirrose (síndrome hepatorrenal, hidrotórax, PVE, coagulopatia)",
+            "Medicina Perioperatória: séries pré-operatórias, anticoagulação, profilaxias",
+            "Alergia/Imunologia e Toxicologia: anafilaxia, angioedema, DRESS, álcoois tóxicos, metemoglobinemia",
+            "Psiquiatria, Nutrologia, Ortopedia e Dermatologia: baixa frequência no recorte comum",
+        ]),
+    ],
+
+    "USP-SP · Recorte Medway": [
+        ("Clínica Médica", "Porcentagem do recorte", [
+            "Cardiologia (18,25%): taquiarritmias, síndromes aórticas agudas, SCA, HAS, IC",
+            "Infectologia (13,87%): meningoencefalites, IST/DST, arboviroses, TB",
+            "Neurologia (9,49%): cefaleias, doenças cerebrovasculares, neurointensivismo, demências",
+            "Reumatologia (8,03%) e Psiquiatria (8,03%): artrites, autoimunes, ansiedade, substâncias, psicofarmacologia",
+            "Complementares / Previsões MedBrain: distúrbios hidroeletrolíticos e ácido-base (hiponatremia, hipercalemia), CAD/EHH, tireoide",
+        ]),
+        ("Cirurgia Geral", "Temas do guia", [
+            "Complicações pós-operatórias",
+            "Abdome agudo (obstrutivo, pancreatite, colecistite/colangite)",
+            "Hérnias",
+            "Trauma abdominal/torácico e damage control",
+            "Fratura exposta",
+            "Coledocolitíase e bridas",
+        ]),
+        ("Ginecologia e Obstetrícia", "Temas do guia", [
+            "Parto e vitalidade fetal",
+            "Síndromes hipertensivas na gestação",
+            "Sangramentos e pré-natal",
+            "Ginecologia endócrina (amenorreias/SOP)",
+            "Contracepção",
+            "Rastreamento de colo/mama (BI-RADS)",
+            "PALM-COEIN",
+        ]),
+        ("Pediatria", "Temas do guia", [
+            "Neonatologia (reanimação/sala de parto, icterícia, infecções)",
+            "Imunizações",
+            "Emergências pediátricas",
+            "Respiratório (asma, pneumonias, bronquiolite)",
+            "Crescimento/desenvolvimento",
+            "Sepse e triagem auditiva",
+        ]),
+        ("Saúde Coletiva / Preventiva", "Temas do guia", [
+            "SUS (48,39% no recorte Medway)",
+            "APS/ESF e vigilância epidemiológica",
+            "Estudos epidemiológicos",
+            "Bioestatística (NNT, IC 95%, vieses, vulnerabilidade)",
+            "Rastreamento (FIT), PrEP/DoxiPEP",
+        ]),
+    ],
+
+    "USP-RP": [
+        ("Clínica Médica", "Porcentagem do recorte", [
+            "Cardiologia (18%): HAS, IC, arritmias/ECG",
+            "Infectologia (10%): síndromes febris, infecções sistêmicas",
+            "Hematologia (9%) e Pneumologia (9%): distúrbios obstrutivos, carenciais, UTI",
+            "Nefrologia (8%) e Dermatologia (6%): função renal, lesões cutâneas e semiologia",
+        ]),
+        ("Cirurgia Geral", "Temas do guia", [
+            "Cirurgia do aparelho digestivo",
+            "Trauma abdominal",
+            "Cirurgia vascular e urologia",
+            "Gastroenterologia e vias biliares",
+            "Tumores gastrointestinais",
+        ]),
+        ("Ginecologia e Obstetrícia", "Temas do guia", [
+            "Ginecologia endócrina e contracepção",
+            "Parto, prematuridade e sofrimento fetal",
+            "Mama e colo uterino",
+            "Hipertensão na gestação",
+        ]),
+        ("Pediatria", "Temas do guia", [
+            "Cardiologia/cardiopatias congênitas",
+            "Infectologia e endocrinologia",
+            "Neonatologia (sala de parto/infecções)",
+            "Terapia intensiva e hematologia",
+            "Imunizações",
+        ]),
+        ("Preventiva", "Temas do guia", [
+            "Sistema de saúde/SUS e atenção básica",
+            "Epidemiologia e vigilância epidemiológica",
+            "Testes diagnósticos",
+            "Medidas de saúde coletiva e morbimortalidade",
+        ]),
+    ],
+}
+
+
+def _marcar_guia(dados, chave):
+    dados["guias_prova_progresso"][chave] = st.session_state[f"check_guia_{chave}"]
+    salvar_dados(dados)
+
+
+def tela_guias_prova(dados):
+    progresso = dados.setdefault("guias_prova_progresso", {})
+
+    # Navegação principal: somente USP-SP e USP-RP.
+    instituicao = st.segmented_control(
+        "Prova",
+        ["USP-SP", "USP-RP"],
+        default="USP-SP",
+        key="instituicao_guia_prova",
+        label_visibility="collapsed",
+    )
+
+    # Os dois recortes da USP-SP permanecem independentes.
+    if instituicao == "USP-RP":
+        guia = "USP-RP"
+    else:
+        recorte = st.selectbox(
+            "Recorte",
+            ["Incidência por especialidade", "Medway"],
+            key="recorte_usp_sp",
+        )
+        guia = (
+            "USP-SP · Incidência por especialidade"
+            if recorte == "Incidência por especialidade"
+            else "USP-SP · Recorte Medway"
+        )
+
+    grupos = GUIAS_PROVA[guia]
+    total = sum(len(assuntos) for _, _, assuntos in grupos)
+    concluidos = sum(
+        bool(progresso.get(f"{guia}||{area}||{i}"))
+        for area, _, assuntos in grupos
+        for i in range(len(assuntos))
+    )
+
+    c1, c2 = st.columns([1, 2])
+    c1.metric("Assuntos revisados", f"{concluidos}/{total}")
+    c2.progress(concluidos / total if total else 0.0)
+    st.caption("Marque cada tópico conforme concluir sua revisão. O progresso fica salvo no Caderno Clínico.")
+
+    for area, metrica, assuntos in grupos:
+        feitos = sum(bool(progresso.get(f"{guia}||{area}||{i}")) for i in range(len(assuntos)))
+        # o título não muda ao marcar, para o bloco não fechar sozinho
+        with st.expander(f"{area} · {metrica}", expanded=False):
+            st.caption(f"{feitos}/{len(assuntos)} revisados")
+            for i, assunto in enumerate(assuntos):
+                chave = f"{guia}||{area}||{i}"
+                st.checkbox(
+                    assunto,
+                    value=bool(progresso.get(chave, False)),
+                    key=f"check_guia_{chave}",
+                    on_change=_marcar_guia,
+                    args=(dados, chave),
+                )
+
+
 def tela_caderno(dados):
-    parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma", "Cronograma anual"], default="Questões erradas",
-                                 key="parte_caderno", label_visibility="collapsed")
+    parte = st.segmented_control(
+        "Parte", ["Questões erradas", "Meu cronograma", "Cronograma anual", "Guias de prova"],
+        default="Questões erradas", key="parte_caderno", label_visibility="collapsed",
+    )
     if parte == "Meu cronograma":
         tela_cronograma(dados)
     elif parte == "Cronograma anual":
         tela_anual(dados)
+    elif parte == "Guias de prova":
+        tela_guias_prova(dados)
     else:
         tela_questoes(dados)
 
