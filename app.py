@@ -2230,6 +2230,7 @@ GUIAS_PROVA = {
             ('Miocardite e pericardite', [], [29]),
             ('Aorta', ['Doenças da aorta', 'Síndromes aórticas agudas'], []),
             ('Hipertensão arterial', [], [28]),
+            ('Eletrocardiograma', ['Fibrilação atrial', 'Flutter', 'Bradicardias', 'Taquicardias', 'IAM'], [25, 26, 29]),
         ]),
         ('Endocrinologia', '28 questões', [
             ('Tireoide', ['Nódulos e TSH', 'Tireoidite', 'Hipotireoidismo subclínico', 'Agranulocitose'], [30]),
@@ -2242,21 +2243,35 @@ GUIAS_PROVA = {
             ('Derrame pleural', ['Critérios de Light', 'Parapneumônico', 'Tuberculoso', 'Oncológico'], [36]),
             ('TEP', ['Probabilidade pós-teste'], [35]),
             ('Complementares', ['Asma', 'Doenças intersticiais', 'Espirometria', 'Nódulo pulmonar'], [34, 35]),
+            ('Distúrbios ventilatórios obstrutivos', [], [34]),
+            ('Distúrbios ventilatórios restritivos', [], []),
+            ('Hipertensão pulmonar e TEP', [], [35]),
         ]),
         ('Neurologia', '27 questões · 9,49% no Medway', [
-            ('Doenças cerebrovasculares', ['AVC isquêmico', 'AVC hemorrágico', 'Reperfusão', 'Anticoagulados e antiagregados', 'TVC'], [40]),
             ('Cefaleias e dor facial', ['Red flags', 'Síndromes vestibulares'], [40]),
             ('Movimento e expansão', ['Parkinson', 'Distonia por antieméticos', 'Sono REM', 'Neuromielite óptica'], [41]),
             ('Demências', [], [41]),
             ('Neurointensivismo', [], [40]),
+            ('Coma e alterações da consciência', [], []),
+            ('Acidentes vasculares cerebrais (AVC)', ['Classificação do AVC isquêmico', 'AVC isquêmico', 'AVC hemorrágico', 'Reperfusão', 'Anticoagulados e antiagregados', 'TVC'], [40]),
+            ('Cefaleias', [], [40]),
+            ('Epilepsias', [], [40]),
+            ('Distúrbios do movimento', [], [41]),
+            ('Doenças neuromusculares', [], [41]),
+            ('Traumatismo cranioencefálico', [], [2]),
+            ('Anatomia, fisiologia e semiologia neurológica', [], []),
+            ('Distúrbios do sono', [], []),
+            ('Mielopatias', [], []),
+            ('Doenças imunológicas do SNC', [], []),
+            ('Tumores do SNC', [], []),
+            ('Neurologia vestibular', [], []),
         ]),
-        ('Hematologia', '26 questões', [
-            ('Discrasias plasmocitárias', ['Mieloma', 'Amiloidose AL', 'Gamopatias'], [16]),
-            ('Hemograma, anemias e coagulação', ['Esfregaço', 'Von Willebrand', 'Reversão de anticoagulantes', 'Pancitopenia e SMD'], [14, 15, 16, 17]),
-        ]),
-        ('Medicina Intensiva e Emergência', '26 questões', [
-            ('Ventilação mecânica', ['SDRA', 'Estratégia protetora', 'PEEP', 'Capnografia', 'Desmame'], [34]),
-            ('Sepse, choque e suporte', ['Vasopressores', 'PCR', 'POCUS', 'Via aérea', 'Neurointensivismo'], [26, 27, 38]),
+        ('Nefrologia', '20 questões', [
+            ('Sódio e eletrólitos', ['Hiponatremia medicamentosa', 'Hipercalemia'], [4]),
+            ('Distúrbios ácido-base', [], [5]),
+            ('Doença renal', ['LRA (em queda no recorte)', 'DRC', 'Glomerulopatias', 'Síndrome nefrótica'], [2, 6]),
+            ('Síndrome nefrótica', [], [2]),
+            ('Síndrome nefrítica', [], [1]),
         ]),
         ('Infectologia', '26 questões · 13,87% no Medway', [
             ('HIV e SIDA', ['TARV', 'PrEP e PEP', 'Neurocriptococose', 'Tuberculose disseminada e latente'], [36, 37]),
@@ -2265,24 +2280,40 @@ GUIAS_PROVA = {
             ('IST', [], [39]),
             ('Arboviroses', [], [39]),
             ('Tuberculose', [], [36]),
+            ('Doenças negligenciadas', ['Hanseníase', 'Doença de Chagas'], []),
+            ('Acidentes com animais, raiva e tétano', [], []),
+            ('Vacinas e precauções', [], []),
         ]),
-        ('Medicina Preventiva e Saúde Coletiva', '24 questões', [
-            ('SUS', ['48,39% no recorte Medway'], [31]),
-            ('APS, ESF e vigilância', ['Atenção primária', 'Estratégia Saúde da Família', 'Vigilância epidemiológica'], [11, 31]),
-            ('Estudos epidemiológicos', [], [7]),
-            ('Bioestatística', ['NNT', 'HR, RR e OR', 'IC 95%', 'Curva ROC', 'ITT vs. protocolo', 'Vieses', 'Vulnerabilidade', 'Leitura de artigos'], [9]),
-            ('Rastreamento', ['Colorretal (FIT)', 'Mama no idoso', 'Pulmão'], [20, 27, 35]),
-            ('Vacinação', ['Adulto', 'Idoso'], [26]),
-            ('Prevenção de IST', ['PrEP', 'DoxiPEP'], [37]),
-        ]),
-        ('Nefrologia', '20 questões', [
-            ('Sódio e eletrólitos', ['Hiponatremia medicamentosa', 'Hipercalemia'], [4]),
-            ('Distúrbios ácido-base', [], [5]),
-            ('Doença renal', ['LRA (em queda no recorte)', 'DRC', 'Glomerulopatias', 'Síndrome nefrótica'], [2, 6]),
+        ('Hematologia', '26 questões', [
+            ('Discrasias plasmocitárias', ['Mieloma', 'Amiloidose AL', 'Gamopatias'], [16]),
+            ('Hemograma, anemias e coagulação', ['Esfregaço', 'Von Willebrand', 'Reversão de anticoagulantes', 'Pancitopenia e SMD'], [14, 15, 16, 17]),
         ]),
         ('Reumatologia', '20 questões · 8,03% no Medway', [
             ('Vasculites', ['ANCA', 'Crioglobulinemia', 'Takayasu'], [12]),
             ('Artropatias e doenças sistêmicas', ['Artrite reumatoide', 'LES', 'Gota', 'Doença de Still', 'Miopatias inflamatórias', 'Autoimunes'], [9, 10, 13]),
+            ('Artrite', [], [9]),
+        ]),
+        ('Gastroenterologia', '17 questões', [
+            ('Trato digestivo', ['DII', 'Diarreia crônica', 'Doença celíaca', 'DRGE', 'Esofagite eosinofílica', 'Pancreatite aguda'], [18, 19, 21]),
+        ]),
+        ('Hepatologia', 'Menor incidência / em ascensão', [
+            ('Complicações da cirrose', ['Síndrome hepatorrenal', 'Hidrotórax', 'PVE', 'Coagulopatia'], [23]),
+        ]),
+        ('Dermatologia', '', [
+            ('Hanseníase', [], [45]),
+            ('Dermatoses infecciosas', [], [45]),
+            ('Dermatoses eczematosas', [], []),
+            ('Câncer de pele', [], []),
+            ('Dermatoses papuloescamosas', [], []),
+            ('Dermatoses vesicobolhosas', [], []),
+            ('Farmacodermias', [], []),
+            ('Miscelânea', [], []),
+            ('Anatomia e fisiologia da pele', [], []),
+            ('Lesões elementares', [], []),
+        ]),
+        ('Medicina Intensiva e Emergência', '26 questões', [
+            ('Ventilação mecânica', ['SDRA', 'Estratégia protetora', 'PEEP', 'Capnografia', 'Desmame'], [34]),
+            ('Sepse, choque e suporte', ['Vasopressores', 'PCR', 'POCUS', 'Via aérea', 'Neurointensivismo'], [26, 27, 38]),
         ]),
         ('Geriatria e Cuidados Paliativos', '17 questões', [
             ('Cuidados paliativos', ['Dor', 'Dispneia', 'Obstrução intestinal maligna'], [41]),
@@ -2292,99 +2323,359 @@ GUIAS_PROVA = {
             ('Emergências e toxicidade', ['Compressão medular', 'Hipercalcemia', 'Síndrome da veia cava superior', 'Imunoterapia e QT', 'Antiemese'], []),
             ('Diagnóstico', ['Neoplasia de origem indeterminada', 'Imuno-histoquímica'], []),
         ]),
-        ('Gastroenterologia', '17 questões', [
-            ('Trato digestivo', ['DII', 'Diarreia crônica', 'Doença celíaca', 'DRGE', 'Esofagite eosinofílica', 'Pancreatite aguda'], [18, 19, 21]),
-        ]),
-        ('Hepatologia', 'Menor incidência / em ascensão', [
-            ('Complicações da cirrose', ['Síndrome hepatorrenal', 'Hidrotórax', 'PVE', 'Coagulopatia'], [23]),
-        ]),
-        ('Medicina Perioperatória', 'Menor incidência / em ascensão', [
-            ('Perioperatório', ['Séries pré-operatórias', 'Anticoagulação', 'Profilaxias'], [13]),
+        ('Psiquiatria', '8,03% no Medway', [
+            ('Psiquiatria', ['Ansiedade', 'Substâncias', 'Psicofarmacologia'], [44]),
         ]),
         ('Alergia, Imunologia e Toxicologia', 'Menor incidência / em ascensão', [
             ('Alergia e imunologia', ['Anafilaxia', 'Angioedema', 'DRESS'], [45]),
             ('Toxicologia', ['Álcoois tóxicos', 'Metemoglobinemia'], [44]),
         ]),
-        ('Psiquiatria', '8,03% no Medway', [
-            ('Psiquiatria', ['Ansiedade', 'Substâncias', 'Psicofarmacologia'], [44]),
+        ('Medicina Perioperatória', 'Menor incidência / em ascensão', [
+            ('Perioperatório', ['Séries pré-operatórias', 'Anticoagulação', 'Profilaxias'], [13]),
         ]),
-        ('Nutrologia, Ortopedia e Dermatologia', 'Baixa frequência', [
+        ('Nutrologia', '', [
             ('Nutrologia', [], []),
-            ('Ortopedia', [], [46]),
-            ('Dermatologia', [], [45]),
         ]),
-        ('Cirurgia Geral', 'Temas do guia', [
+        ('Cirurgia Geral', '', [
             ('Complicações pós-operatórias', [], [13]),
-            ('Abdome agudo', ['Obstrutivo', 'Pancreatite', 'Colecistite', 'Colangite'], [19, 21, 24]),
+            ('Abdome agudo', ['Obstrutivo', 'Pancreatite', 'Colecistite', 'Colangite', 'Coledocolitíase e bridas', 'Coledocolitíase', 'Bridas'], [19, 21, 24]),
             ('Hérnias', [], [14]),
-            ('Trauma', ['Abdominal', 'Torácico', 'Damage control'], [1, 2]),
-            ('Fratura exposta', [], [46]),
-            ('Coledocolitíase e bridas', ['Coledocolitíase', 'Bridas'], [19, 24]),
+            ('Trauma', ['Abdominal', 'Torácico', 'Damage control', 'Trauma abdominal'], [1, 2]),
+            ('Ortopedia', ['Fratura exposta'], [46]),
+            ('Tempos operatórios', [], []),
+            ('Oncologia cirúrgica', [], []),
         ]),
-        ('Ginecologia e Obstetrícia', 'Temas do guia', [
-            ('Parto e vitalidade fetal', [], [10, 37]),
+        ('Cirurgia · Aparelho Digestivo', '', [
+            ('Coloproctologia', [], [20]),
+            ('Fígado', ['Tumores hepáticos', 'Abscessos hepáticos'], []),
+            ('Obesidade', [], []),
+        ]),
+        ('Cirurgia · Vascular', '', [
+            ('Isquemia de membros inferiores', [], []),
+            ('Aneurismas', [], []),
+            ('Trombose venosa profunda', [], []),
+        ]),
+        ('Pediatria · Infectologia', '', [
+            ('Vacinação', ['Imunizações'], [26]),
+            ('Infecções de vias aéreas inferiores', ['Respiratório', 'Asma', 'Pneumonias', 'Bronquiolite'], [32, 33]),
+            ('Infecção de trato urinário', [], [35]),
+            ('Doenças exantemáticas', [], [41]),
+            ('Sífilis neonatal', [], []),
+        ]),
+        ('Pediatria · Puericultura', '', [
+            ('Crescimento', ['Crescimento e desenvolvimento'], [15, 25]),
+            ('Desenvolvimento', ['Marcos do desenvolvimento'], [15]),
+            ('Obesidade', [], []),
+        ]),
+        ('Pediatria · Emergências', '', [
+            ('Outras emergências', ['Emergências pediátricas'], [35]),
+            ('Intoxicações e acidente com animal peçonhento', [], []),
+            ('Diarreia aguda', [], [29]),
+            ('Ingestão e aspiração de corpo estranho, BRUE', [], []),
+        ]),
+        ('Pediatria · Neonatologia e outros', '', [
+            ('Neonatologia', ['Reanimação e sala de parto', 'Icterícia', 'Infecções', 'Sepse e triagem auditiva', 'Sepse', 'Triagem auditiva', 'Icterícia neonatal'], [7, 8]),
+        ]),
+        ('Obstetrícia · Gestação de Alto Risco', '', [
             ('Síndromes hipertensivas na gestação', [], [34]),
-            ('Sangramentos e pré-natal', ['Sangramentos', 'Pré-natal'], [5, 20, 21]),
-            ('Ginecologia endócrina', ['Amenorreias', 'SOP'], [4]),
-            ('Contracepção', [], [3]),
-            ('Rastreamento de colo e mama', ['Colo uterino', 'Mama (BI-RADS)'], [27, 30]),
-            ('Sangramento uterino anormal', ['PALM-COEIN'], [17]),
+            ('Doenças endocrinológicas na gestação', [], [34]),
+            ('Doença hemolítica perinatal', [], [21]),
         ]),
-        ('Pediatria', 'Temas do guia', [
-            ('Neonatologia', ['Reanimação e sala de parto', 'Icterícia', 'Infecções'], [7, 8]),
-            ('Imunizações', [], [26]),
-            ('Emergências pediátricas', [], [35]),
-            ('Respiratório', ['Asma', 'Pneumonias', 'Bronquiolite'], [32, 33]),
-            ('Crescimento e desenvolvimento', [], [15, 25]),
-            ('Sepse e triagem auditiva', ['Sepse', 'Triagem auditiva'], [7]),
+        ('Obstetrícia · Emergências', '', [
+            ('Trabalho de parto prematuro', [], [10]),
+            ('Sangramento de primeira metade de gestação', ['Sangramentos de primeiro trimestre'], [20]),
+            ('RPMO', [], []),
+        ]),
+        ('Obstetrícia · Medicina Fetal', '', [
+            ('Avaliação da vitalidade fetal', ['Cardiotocografia'], [37]),
+            ('Infecções congênitas na gravidez', [], []),
+            ('Rastreamento de aneuploidias', [], []),
+        ]),
+        ('Obstetrícia · Parto e Pré-natal', '', [
+            ('Parto', ['Parto e vitalidade fetal', 'Partograma'], [10, 37]),
+            ('Sangramentos e pré-natal', ['Sangramentos', 'Pré-natal'], [5, 20, 21]),
+        ]),
+        ('Ginecologia · Geral', '', [
+            ('Anticoncepção', ['Contracepção'], [3]),
+            ('Sangramento uterino anormal', ['PALM-COEIN'], [17]),
+            ('Infecção ginecológica', ['Corrimentos vaginais', 'Úlceras genitais', 'HPV'], [39]),
+        ]),
+        ('Ginecologia · Endócrina', '', [
+            ('Amenorreias', ['Ginecologia endócrina', 'Amenorreias', 'SOP'], [4]),
+            ('Avaliação do casal infértil', [], [17]),
+            ('Climatério', [], [24]),
+        ]),
+        ('Ginecologia · Oncoginecologia', '', [
+            ('Rastreamento de colo e mama', ['Colo uterino', 'Mama (BI-RADS)'], [27, 30]),
+            ('Lesões pré-invasivas do trato genital inferior', ['HPV'], [30]),
+            ('Câncer de vulva', [], []),
+            ('Tumores anexiais benignos', [], [27]),
+            ('Câncer de mama', [], [27]),
+        ]),
+        ('Preventiva · Medicina de Família e Comunidade', '', [
+            ('APS, ESF e vigilância', ['Atenção primária', 'Estratégia Saúde da Família', 'Vigilância epidemiológica'], [11, 31]),
+            ('Rastreamento', ['Colorretal (FIT)', 'Mama no idoso', 'Pulmão'], [20, 27, 35]),
+            ('Vacinação do adulto e do idoso', ['Vacinação', 'Adulto', 'Idoso'], [26]),
+            ('Prevenção de IST', ['PrEP', 'DoxiPEP'], [37]),
+            ('Clínica da APS', ['Atenção básica'], [31]),
+            ('Outros temas de Medicina de Família e Comunidade', [], []),
+            ('Abordagem familiar e comunitária', [], []),
+        ]),
+        ('Preventiva · Epidemiologia', '', [
+            ('Epidemiologia clínica', ['Estudos epidemiológicos', 'Bioestatística', 'NNT', 'HR, RR e OR', 'IC 95%', 'Curva ROC', 'ITT vs. protocolo', 'Vieses', 'Vulnerabilidade', 'Leitura de artigos'], [7, 9]),
+            ('Indicadores de saúde', [], []),
+            ('Vigilância em saúde', ['Arboviroses', 'Hanseníase', 'Doença de Chagas'], [11]),
+        ]),
+        ('Preventiva · Política, Planejamento e Gestão', '', [
+            ('SUS', ['48,39% no recorte Medway', 'Conselhos e conferências', 'Atenção básica'], [31]),
+            ('Redes de atenção à saúde', [], []),
+            ('Sistemas de financiamento', [], [31]),
         ]),
     ],
     'USP-RP': [
         ('Cardiologia', '18%', [
-            ('Cardiologia', ['HAS', 'Insuficiência cardíaca', 'Arritmias e ECG'], [25, 27, 28]),
+            ('Hipertensão arterial', [], [25, 27, 28]),
+            ('Insuficiência cardíaca', [], [25, 27, 28]),
+            ('Arritmias e ECG', [], [25, 27, 28]),
+            ('Valvopatias', [], [28]),
+            ('Eletrocardiograma', ['Fibrilação atrial', 'Flutter', 'Bradicardias', 'Taquicardias', 'IAM'], [25, 26, 29]),
+        ]),
+        ('Endocrinologia', '', [
+            ('Diabetes mellitus', [], [33]),
+        ]),
+        ('Pneumologia', '9%', [
+            ('Distúrbios obstrutivos', [], [34]),
+            ('UTI', [], [34]),
+            ('Distúrbios ventilatórios obstrutivos', [], [34]),
+            ('Distúrbios ventilatórios restritivos', [], []),
+            ('Hipertensão pulmonar e TEP', [], [35]),
+        ]),
+        ('Neurologia', '', [
+            ('Coma e alterações da consciência', [], []),
+            ('Acidentes vasculares cerebrais (AVC)', ['Classificação do AVC isquêmico'], [40]),
+            ('Cefaleias', [], [40]),
+            ('Demências', [], [41]),
+            ('Epilepsias', [], [40]),
+            ('Distúrbios do movimento', [], [41]),
+            ('Doenças neuromusculares', [], [41]),
+            ('Traumatismo cranioencefálico', [], [2]),
+            ('Anatomia, fisiologia e semiologia neurológica', [], []),
+            ('Distúrbios do sono', [], []),
+            ('Mielopatias', [], []),
+            ('Doenças imunológicas do SNC', [], []),
+            ('Tumores do SNC', [], []),
+            ('Neurologia vestibular', [], []),
+        ]),
+        ('Nefrologia', '8%', [
+            ('Função renal', [], [6]),
+            ('Síndrome nefrótica', [], [2]),
+            ('Síndrome nefrítica', [], [1]),
         ]),
         ('Infectologia', '10%', [
-            ('Infectologia', ['Síndromes febris', 'Infecções sistêmicas'], [38, 39]),
+            ('Síndromes febris', [], [38, 39]),
+            ('Infecções sistêmicas', [], [38, 39]),
+            ('Doenças negligenciadas', ['Hanseníase', 'Doença de Chagas'], []),
+            ('Acidentes com animais, raiva e tétano', [], []),
+            ('Vacinas e precauções', [], []),
+            ('Arboviroses', [], [39]),
         ]),
         ('Hematologia', '9%', [
             ('Anemias', ['Carenciais'], [14]),
         ]),
-        ('Pneumologia', '9%', [
-            ('Pneumologia', ['Distúrbios obstrutivos', 'UTI'], [34]),
-        ]),
-        ('Nefrologia', '8%', [
-            ('Nefrologia', ['Função renal'], [6]),
+        ('Reumatologia', '', [
+            ('Artrite', [], [9]),
         ]),
         ('Dermatologia', '6%', [
-            ('Dermatologia', ['Lesões cutâneas', 'Semiologia'], [45]),
+            ('Lesões elementares', ['Dermatologia', 'Lesões cutâneas', 'Semiologia'], [45]),
+            ('Hanseníase', [], [45]),
+            ('Dermatoses infecciosas', [], [45]),
+            ('Dermatoses eczematosas', [], []),
+            ('Câncer de pele', [], []),
+            ('Dermatoses papuloescamosas', [], []),
+            ('Dermatoses vesicobolhosas', [], []),
+            ('Farmacodermias', [], []),
+            ('Miscelânea', [], []),
+            ('Anatomia e fisiologia da pele', [], []),
         ]),
-        ('Cirurgia Geral', 'Temas do guia', [
-            ('Cirurgia do aparelho digestivo', [], [18]),
-            ('Trauma abdominal', [], [2]),
-            ('Cirurgia vascular e urologia', ['Cirurgia vascular', 'Urologia'], [8, 42]),
+        ('Cirurgia Geral', '', [
+            ('Trauma', ['Trauma abdominal'], [1, 2]),
+            ('Urologia e vascular', ['Cirurgia vascular e urologia', 'Cirurgia vascular', 'Urologia'], [8, 42]),
+            ('Abdome agudo', [], [19]),
+            ('Tempos operatórios', [], []),
+            ('Complicações pós-operatórias', [], [13]),
+            ('Hérnias', [], [14]),
+            ('Ortopedia', [], [46]),
+            ('Oncologia cirúrgica', [], []),
+        ]),
+        ('Cirurgia · Aparelho Digestivo', '', [
+            ('Esôfago e estômago', ['Cirurgia do aparelho digestivo'], [18]),
             ('Gastroenterologia e vias biliares', ['Gastroenterologia', 'Vias biliares'], [19, 24]),
             ('Tumores gastrointestinais', [], [18, 20, 21]),
+            ('Coloproctologia', [], [20]),
+            ('Fígado', ['Tumores hepáticos', 'Abscessos hepáticos'], []),
+            ('Obesidade', [], []),
         ]),
-        ('Ginecologia e Obstetrícia', 'Temas do guia', [
-            ('Ginecologia endócrina e contracepção', ['Ginecologia endócrina', 'Contracepção'], [3, 4]),
-            ('Parto', ['Parto', 'Prematuridade', 'Sofrimento fetal'], [10, 37]),
-            ('Mama e colo uterino', ['Mama', 'Colo uterino'], [27, 30]),
-            ('Hipertensão na gestação', [], [34]),
+        ('Cirurgia · Vascular', '', [
+            ('Isquemia de membros inferiores', [], []),
+            ('Aneurismas', [], []),
+            ('Trombose venosa profunda', [], []),
         ]),
-        ('Pediatria', 'Temas do guia', [
+        ('Pediatria · Infectologia', '', [
+            ('Vacinação', ['Imunizações'], [26]),
+            ('Infecções de vias aéreas inferiores', [], [32, 33]),
+            ('Infecção de trato urinário', [], [35]),
+            ('Doenças exantemáticas', [], [41]),
+            ('Sífilis neonatal', [], []),
+        ]),
+        ('Pediatria · Puericultura', '', [
+            ('Desenvolvimento', ['Marcos do desenvolvimento'], [15]),
+            ('Obesidade', [], []),
+            ('Crescimento', [], [15, 25]),
+        ]),
+        ('Pediatria · Emergências', '', [
+            ('Intoxicações e acidente com animal peçonhento', [], []),
+            ('Diarreia aguda', [], [29]),
+            ('Ingestão e aspiração de corpo estranho, BRUE', [], []),
+        ]),
+        ('Pediatria · Neonatologia e outros', '', [
             ('Cardiologia pediátrica', ['Cardiopatias congênitas'], [35]),
             ('Infectologia e endocrinologia', ['Infectologia', 'Endocrinologia'], [30, 39]),
-            ('Neonatologia', ['Sala de parto', 'Infecções'], [7, 8]),
+            ('Neonatologia', ['Sala de parto', 'Infecções', 'Icterícia neonatal'], [7, 8]),
             ('Terapia intensiva e hematologia', ['Terapia intensiva', 'Hematologia'], [15, 27]),
-            ('Imunizações', [], [26]),
         ]),
-        ('Preventiva', 'Temas do guia', [
-            ('Sistema de saúde', ['SUS', 'Atenção básica'], [31]),
-            ('Epidemiologia', ['Epidemiologia', 'Vigilância epidemiológica'], [7, 11]),
-            ('Testes diagnósticos', [], [9]),
-            ('Saúde coletiva', ['Medidas de saúde coletiva', 'Morbimortalidade'], [6]),
+        ('Obstetrícia · Gestação de Alto Risco', '', [
+            ('Síndromes hipertensivas na gestação', ['Hipertensão na gestação'], [34]),
+            ('Doenças endocrinológicas na gestação', [], [34]),
+            ('Doença hemolítica perinatal', [], [21]),
+        ]),
+        ('Obstetrícia · Emergências', '', [
+            ('Trabalho de parto prematuro', [], [10]),
+            ('Sangramento de primeira metade de gestação', ['Sangramentos de primeiro trimestre'], [20]),
+            ('RPMO', [], []),
+        ]),
+        ('Obstetrícia · Medicina Fetal', '', [
+            ('Avaliação da vitalidade fetal', ['Cardiotocografia'], [37]),
+            ('Infecções congênitas na gravidez', [], []),
+            ('Rastreamento de aneuploidias', [], []),
+        ]),
+        ('Obstetrícia · Parto e Pré-natal', '', [
+            ('Parto', ['Parto', 'Prematuridade', 'Sofrimento fetal', 'Partograma'], [10, 37]),
+        ]),
+        ('Ginecologia · Geral', '', [
+            ('Anticoncepção', ['Ginecologia endócrina e contracepção', 'Ginecologia endócrina', 'Contracepção'], [3, 4]),
+            ('Infecção ginecológica', ['Corrimentos vaginais', 'Úlceras genitais', 'HPV'], [39]),
+            ('Sangramento uterino anormal', [], [17]),
+        ]),
+        ('Ginecologia · Endócrina', '', [
+            ('Amenorreias', [], [4]),
+            ('Avaliação do casal infértil', [], [17]),
+            ('Climatério', [], [24]),
+        ]),
+        ('Ginecologia · Oncoginecologia', '', [
+            ('Rastreamento de colo e mama', ['Mama e colo uterino', 'Mama', 'Colo uterino'], [27, 30]),
+            ('Lesões pré-invasivas do trato genital inferior', ['HPV'], [30]),
+            ('Câncer de vulva', [], []),
+            ('Tumores anexiais benignos', [], [27]),
+            ('Câncer de mama', [], [27]),
+        ]),
+        ('Preventiva · Medicina de Família e Comunidade', '', [
+            ('Clínica da APS', ['Atenção básica'], [31]),
+            ('Outros temas de Medicina de Família e Comunidade', [], []),
+            ('Abordagem familiar e comunitária', [], []),
+        ]),
+        ('Preventiva · Epidemiologia', '', [
+            ('Epidemiologia clínica', ['Epidemiologia', 'Vigilância epidemiológica', 'Testes diagnósticos'], [7, 9, 11]),
+            ('Indicadores de saúde', ['Saúde coletiva', 'Medidas de saúde coletiva', 'Morbimortalidade'], [6]),
+            ('Vigilância em saúde', ['Arboviroses', 'Hanseníase', 'Doença de Chagas'], [11]),
+        ]),
+        ('Preventiva · Política, Planejamento e Gestão', '', [
+            ('SUS', ['Sistema de saúde', 'SUS', 'Atenção básica', 'Conselhos e conferências'], [31]),
+            ('Redes de atenção à saúde', [], []),
+            ('Sistemas de financiamento', [], [31]),
         ]),
     ],
+}
+
+# número de questões informado nos guias enviados
+QUESTOES_GUIA = {
+    ('Cardiologia', 'Insuficiência cardíaca'): 7,
+    ('Cardiologia', 'Hipertensão arterial'): 7,
+    ('Cardiologia', 'Valvopatias'): 5,
+    ('Infectologia', 'Doenças negligenciadas'): 6,
+    ('Infectologia', 'Acidentes com animais, raiva e tétano'): 4,
+    ('Infectologia', 'Vacinas e precauções'): 3,
+    ('Pneumologia', 'Distúrbios ventilatórios obstrutivos'): 9,
+    ('Pneumologia', 'Distúrbios ventilatórios restritivos'): 3,
+    ('Pneumologia', 'Hipertensão pulmonar e TEP'): 2,
+    ('Neurologia', 'Coma e alterações da consciência'): 6,
+    ('Neurologia', 'Acidentes vasculares cerebrais (AVC)'): 5,
+    ('Neurologia', 'Cefaleias'): 4,
+    ('Neurologia', 'Demências'): 3,
+    ('Neurologia', 'Epilepsias'): 3,
+    ('Neurologia', 'Distúrbios do movimento'): 2,
+    ('Neurologia', 'Doenças neuromusculares'): 2,
+    ('Neurologia', 'Traumatismo cranioencefálico'): 2,
+    ('Neurologia', 'Anatomia, fisiologia e semiologia neurológica'): 1,
+    ('Neurologia', 'Distúrbios do sono'): 1,
+    ('Neurologia', 'Mielopatias'): 1,
+    ('Neurologia', 'Doenças imunológicas do SNC'): 0,
+    ('Neurologia', 'Tumores do SNC'): 0,
+    ('Neurologia', 'Neurologia vestibular'): 0,
+    ('Dermatologia', 'Hanseníase'): 5,
+    ('Dermatologia', 'Dermatoses infecciosas'): 3,
+    ('Dermatologia', 'Dermatoses eczematosas'): 3,
+    ('Dermatologia', 'Câncer de pele'): 2,
+    ('Dermatologia', 'Dermatoses papuloescamosas'): 1,
+    ('Dermatologia', 'Dermatoses vesicobolhosas'): 1,
+    ('Dermatologia', 'Farmacodermias'): 1,
+    ('Dermatologia', 'Miscelânea'): 1,
+    ('Dermatologia', 'Anatomia e fisiologia da pele'): 0,
+    ('Dermatologia', 'Lesões elementares'): 0,
+    ('Cirurgia Geral', 'Trauma'): 25,
+    ('Cirurgia Geral', 'Abdome agudo'): 15,
+    ('Cirurgia Geral', 'Tempos operatórios'): 15,
+    ('Cirurgia · Aparelho Digestivo', 'Coloproctologia'): 5,
+    ('Cirurgia · Aparelho Digestivo', 'Fígado'): 5,
+    ('Cirurgia · Aparelho Digestivo', 'Obesidade'): 5,
+    ('Cirurgia · Vascular', 'Isquemia de membros inferiores'): 5,
+    ('Cirurgia · Vascular', 'Aneurismas'): 3,
+    ('Cirurgia · Vascular', 'Trombose venosa profunda'): 2,
+    ('Pediatria · Infectologia', 'Vacinação'): 10,
+    ('Pediatria · Infectologia', 'Infecções de vias aéreas inferiores'): 6,
+    ('Pediatria · Infectologia', 'Infecção de trato urinário'): 3,
+    ('Pediatria · Puericultura', 'Desenvolvimento'): 4,
+    ('Pediatria · Puericultura', 'Obesidade'): 3,
+    ('Pediatria · Puericultura', 'Crescimento'): 3,
+    ('Pediatria · Emergências', 'Intoxicações e acidente com animal peçonhento'): 9,
+    ('Pediatria · Emergências', 'Diarreia aguda'): 1,
+    ('Pediatria · Emergências', 'Ingestão e aspiração de corpo estranho, BRUE'): 1,
+    ('Preventiva · Medicina de Família e Comunidade', 'Clínica da APS'): 49,
+    ('Preventiva · Medicina de Família e Comunidade', 'Outros temas de Medicina de Família e Comunidade'): 3,
+    ('Preventiva · Medicina de Família e Comunidade', 'Abordagem familiar e comunitária'): 1,
+    ('Preventiva · Epidemiologia', 'Epidemiologia clínica'): 21,
+    ('Preventiva · Epidemiologia', 'Indicadores de saúde'): 5,
+    ('Preventiva · Epidemiologia', 'Vigilância em saúde'): 2,
+    ('Preventiva · Política, Planejamento e Gestão', 'Redes de atenção à saúde'): 9,
+    ('Preventiva · Política, Planejamento e Gestão', 'Sistemas de financiamento'): 4,
+    ('Preventiva · Política, Planejamento e Gestão', 'SUS'): 2,
+    ('Obstetrícia · Gestação de Alto Risco', 'Síndromes hipertensivas na gestação'): 7,
+    ('Obstetrícia · Gestação de Alto Risco', 'Doenças endocrinológicas na gestação'): 6,
+    ('Obstetrícia · Gestação de Alto Risco', 'Doença hemolítica perinatal'): 5,
+    ('Obstetrícia · Emergências', 'Trabalho de parto prematuro'): 7,
+    ('Obstetrícia · Emergências', 'Sangramento de primeira metade de gestação'): 5,
+    ('Obstetrícia · Emergências', 'RPMO'): 3,
+    ('Obstetrícia · Medicina Fetal', 'Avaliação da vitalidade fetal'): 9,
+    ('Obstetrícia · Medicina Fetal', 'Infecções congênitas na gravidez'): 2,
+    ('Obstetrícia · Medicina Fetal', 'Rastreamento de aneuploidias'): 1,
+    ('Ginecologia · Geral', 'Infecção ginecológica'): 6,
+    ('Ginecologia · Geral', 'Anticoncepção'): 5,
+    ('Ginecologia · Geral', 'Sangramento uterino anormal'): 4,
+    ('Ginecologia · Endócrina', 'Amenorreias'): 7,
+    ('Ginecologia · Endócrina', 'Avaliação do casal infértil'): 5,
+    ('Ginecologia · Endócrina', 'Climatério'): 3,
+    ('Ginecologia · Oncoginecologia', 'Lesões pré-invasivas do trato genital inferior'): 5,
+    ('Ginecologia · Oncoginecologia', 'Câncer de vulva'): 2,
+    ('Ginecologia · Oncoginecologia', 'Tumores anexiais benignos'): 1,
 }
 
 
@@ -2427,7 +2718,7 @@ def tela_guias_prova(dados):
                 if salvar_dados(dados):
                     st.rerun()
 
-    linhas, planilha = [], ["Grande área;Assunto;Subassunto;Semana no cronograma;Última revisão;Rever em"]
+    linhas, planilha = [], ["Grande área;Assunto;Questões;Subassunto;Semana no cronograma;Última revisão;Rever em"]
     for area, incidencia, assuntos in grupos:
         total_area = sum(max(len(subs), 1) for _, subs, _ in assuntos)
         primeira_area = True
@@ -2443,10 +2734,12 @@ def tela_guias_prova(dados):
                 tr = '<tr class="ini">' if primeira_area else "<tr>"
                 if primeira_area:
                     tr += (f'<td class="area" rowspan="{total_area}"><b>{html.escape(area)}</b>'
-                           f'<br><small>{html.escape(incidencia)}</small></td>')
+                           + (f'<br><small>{html.escape(incidencia)}</small>' if incidencia else '') + '</td>')
                     primeira_area = False
                 if i == 0:
-                    tr += f'<td rowspan="{len(lista)}"><b>{html.escape(assunto)}</b></td>'
+                    n = QUESTOES_GUIA.get((area, assunto))
+                    qtd = "" if n is None else f"<br><small>{n} {'questão' if n == 1 else 'questões'}</small>"
+                    tr += f'<td rowspan="{len(lista)}"><b>{html.escape(assunto)}</b>{qtd}</td>'
                 tr += f"<td>{html.escape(sub)}</td>"
                 if i == 0:
                     atrasado = " atraso" if prox and prox <= hoje() else ""
@@ -2455,7 +2748,7 @@ def tela_guias_prova(dados):
                            f'<td class="num{atrasado}" rowspan="{len(lista)}">{revisao}</td>')
                 linhas.append(tr + "</tr>")
                 planilha.append(";".join(x.replace(";", ",") for x in
-                                         (area, assunto, sub, semana_txt, ultima_txt, prox_txt)))
+                                         (area, assunto, str(QUESTOES_GUIA.get((area, assunto), "")), sub, semana_txt, ultima_txt, prox_txt)))
 
     st.markdown(
         "<style>.guia{width:100%;border-collapse:collapse;background:#fff;font-size:0.93rem}"
