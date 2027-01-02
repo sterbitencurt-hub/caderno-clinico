@@ -1,4 +1,6 @@
+import hashlib
 import html
+import unicodedata
 import json
 import re
 import time
@@ -361,6 +363,123 @@ def sync_evolucoes(p):
     )
 
 
+# ---------------------------------------------------------------- Anonimização
+PARTICULAS = {"de", "da", "do", "das", "dos", "e"}
+PALAVRAS_MANTIDAS = {"leito", "box", "enf", "enfermaria", "quarto", "sala", "uti", "rn", "de", "da", "do"}
+_PALAVRA = r"(?!(?:idade|data|sexo|leito|registro|prontu|conv|dn|cpf|rg|cns|nasc|m[eé]dico|exame|coleta)\w*\b)[^\W\d_][^\W\d_'’\-]*"
+_NOME = rf"{_PALAVRA}(?: {_PALAVRA}(?![ \t]*:))*"
+_MAIUSCULA = r"(?!(?:Idade|IDADE|Data|DATA|Sexo|SEXO|Leito|LEITO|Registro|REGISTRO|Exame|EXAME|Coleta|COLETA|Conv[eê]nio|CONV[EÊ]NIO)\b)[A-ZÀ-Ý][^\W\d_'’\-]+"
+ROTULO_NOME = re.compile(rf"(?i)(\b(?:nome(?: d[oa] paciente| completo| social)?|pac(?:iente)?)[ \t]*(?::|=:?)[ \t]*)")
+
+
+def iniciais(nome):
+    partes = [x for x in re.split(r"[\s.\-]+", nome) if x and x.lower() not in PARTICULAS]
+    return "".join(x[0].upper() + "." for x in partes)
+
+
+def abreviar_nome(texto):
+    """'ana luiza meireles souza' vira 'A.L.M.S.'. Leito, números e iniciais já digitadas são mantidos."""
+    texto = (texto or "").strip()
+    saida, nome = [], []
+
+    def fechar():
+        if nome:
+            saida.append(iniciais(" ".join(nome)))
+            nome.clear()
+
+    for parte in texto.split():
+        limpo = parte.strip(",;()-–/|")
+        ja_abreviado = re.fullmatch(r"(?:[^\W\d_]\.)+[^\W\d_]?\.?", limpo) or re.fullmatch(r"[A-ZÀ-Ý]{1,5}", limpo) and len(texto.split()) == 1
+        if ja_abreviado:
+            fechar()
+            saida.append(parte.upper())
+        elif not limpo or any(c.isdigit() for c in limpo) or (limpo.lower() in PALAVRAS_MANTIDAS and not nome):
+            fechar()
+            saida.append(parte)
+        else:
+            nome.append(limpo)
+    fechar()
+    return " ".join(saida)
+
+
+def sem_acento(t):
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
+
+
+def impressao(palavras, sal):
+    return hashlib.sha256(f"{sal}|{' '.join(sem_acento(x) for x in palavras)}".encode()).hexdigest()[:24]
+
+
+def chaves_do_nome(nome, sal):
+    """Códigos que permitem reconhecer o nome depois, sem guardá-lo por extenso."""
+    ps = [x for x in re.findall(r"[^\W\d_]{2,}", nome or "") if x.lower() not in PARTICULAS | PALAVRAS_MANTIDAS]
+    seqs = [ps[i:j] for i in range(len(ps)) for j in range(i + 2, len(ps) + 1)]
+    if len(ps) > 2:
+        seqs.append([ps[0], ps[-1]])
+    return [impressao(x, sal) for x in seqs]
+
+
+def abreviar_conhecidos(texto, chaves, sal):
+    """Abrevia, em qualquer ponto do texto, duas ou mais palavras seguidas de um nome já informado."""
+    if not texto or not chaves:
+        return texto
+    ps = [m for m in re.finditer(r"[^\W\d_]+", texto) if m.group().lower() not in PARTICULAS]
+    trocas, i = [], 0
+    while i < len(ps):
+        for j in range(min(len(ps), i + 8), i + 1, -1):
+            trecho = texto[ps[i].start():ps[j - 1].end()]
+            if re.fullmatch(r"[^\W\d_]+(?:[ \t]+[^\W\d_]+)*", trecho) and impressao([m.group() for m in ps[i:j]], sal) in chaves:
+                trocas.append((ps[i].start(), ps[j - 1].end(), iniciais(trecho)))
+                i = j
+                break
+        else:
+            i += 1
+    for ini, fim, curto in reversed(trocas):
+        texto = texto[:ini] + curto + texto[fim:]
+    return texto
+
+
+def nomes_rotulados(texto):
+    achados = []
+    for m in ROTULO_NOME.finditer(texto):
+        resto = texto[m.end():]
+        if m.group(1).lower().startswith("nome"):
+            n = re.match(_NOME, resto, re.I)
+        else:  # depois de "Paciente:" só conta como nome se vier com iniciais maiúsculas
+            n = re.match(rf"{_MAIUSCULA}(?:(?: (?:de|da|do|das|dos|e|DE|DA|DO|DAS|DOS|E))? {_MAIUSCULA}(?![ \t]*:))+", resto)
+        if n and len(n.group(0).split()) >= 2:
+            achados.append(n.group(0))
+    return achados
+
+
+def anonimizar_texto(texto):
+    """Abrevia o nome escrito depois de 'Nome:' ou 'Paciente:' e apaga CPF."""
+    if not texto:
+        return texto
+    texto = re.sub(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b", "[CPF removido]", texto)
+    for nome in nomes_rotulados(texto):
+        texto = re.sub(rf"(?<!\w){re.escape(nome)}(?!\w)", lambda _: iniciais(nome), texto, flags=re.I)
+    return texto
+
+
+def anonimizar_valores(v, chaves=(), sal=""):
+    if isinstance(v, str):
+        return abreviar_conhecidos(anonimizar_texto(v), chaves, sal)
+    if isinstance(v, list):
+        return [anonimizar_valores(x, chaves, sal) for x in v]
+    if isinstance(v, dict):
+        return {k: anonimizar_valores(x, chaves, sal) for k, x in v.items()}
+    return v
+
+
+def textos_de(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, (list, dict)):
+        for x in (v.values() if isinstance(v, dict) else v):
+            yield from textos_de(x)
+
+
 def normalizar_paciente(p):
     p.setdefault("identificacao", "Paciente")
     p.setdefault("fotos", [])
@@ -382,6 +501,18 @@ def normalizar_paciente(p):
             p[k] = []
     p["evolucoes_lista"] = migrar_evolucoes(p)
     sync_evolucoes(p)
+    fora = ("id", "identificacao", "fotos", "chaves_nome")
+    sal = str(p.get("id", ""))
+    chaves = set(p.get("chaves_nome") or [])
+    for k, v in p.items():
+        if k not in fora:
+            for texto in textos_de(v):
+                for nome in nomes_rotulados(texto):
+                    chaves.update(chaves_do_nome(nome, sal))
+    p["chaves_nome"] = sorted(chaves)
+    for k, v in list(p.items()):
+        if k not in fora:
+            p[k] = anonimizar_valores(v, chaves, sal)
     return p
 
 
@@ -632,7 +763,7 @@ def extrair_exames_pdf(arquivo):
     )
     # páginas quase sem texto costumam ser imagem (laudo digitalizado): aí a IA recebe o próprio PDF
     pdf = [types.Part.from_bytes(data=raw, mime_type="application/pdf")]
-    texto = "\n\n".join(paginas)
+    texto = anonimizar_texto(limpar_identificacao("\n\n".join(paginas)))
     tem_texto = bool(paginas) and all(len(t) >= 200 for t in paginas) and len(texto) <= 60000
     tentativas = [[f"TEXTO:\n{texto}"], pdf] if tem_texto else [pdf]
 
@@ -841,7 +972,7 @@ def painel_fontes():
 
 def extrair_prescricao_pdf(arquivo):
     raw = arquivo.getvalue()
-    txt = "\n".join(t for _, t in paginas_pdf(arquivo))
+    txt = anonimizar_texto(limpar_identificacao("\n".join(t for _, t in paginas_pdf(arquivo))))
     chaves = "; ".join(f'"{k}" = {t}' for k, t in CATEGORIAS_PRESCRICAO_PADRAO)
     prompt = (
         "Transcreva os itens desta prescrição, sem resumir, corrigir nem inventar. Mantenha dose, via, frequência e observações. "
@@ -1021,7 +1152,10 @@ def tela_admissao(p, dados):
         if st.form_submit_button("Salvar admissão"):
             p["admissao"] = txt.strip()
             if salvar_dados(dados):
-                st.success("Admissão salva.")
+                st.session_state["aviso_adm"] = "Admissão salva."
+                st.rerun()
+    if "aviso_adm" in st.session_state:
+        st.success(st.session_state.pop("aviso_adm"))
     vazio = not p.get("admissao", "").strip()
     if st.button("Gerar síntese e interpretação do caso", key=f"sint_{pid}", disabled=vazio):
         st.caption("O texto vai aparecendo abaixo enquanto é escrito. Não feche a página até terminar.")
@@ -1076,7 +1210,10 @@ def tela_evolucoes(p, dados):
             c1, c2 = st.columns(2)
             if c1.button("Salvar alteração", key=f"evs_{pid}_{e['id']}"):
                 e["texto"] = novo.strip()
-                sync_evolucoes(p); salvar_dados(dados); st.rerun()
+                sync_evolucoes(p)
+                if salvar_dados(dados):
+                    st.session_state.pop(f"ev_{pid}_{e['id']}", None)
+                    st.rerun()
             if c2.checkbox("Quero excluir", key=f"evx_{pid}_{e['id']}") and c2.button("Excluir", key=f"evd_{pid}_{e['id']}"):
                 p["evolucoes_lista"] = [x for x in p["evolucoes_lista"] if x is not e]
                 p["evolucao_livre"] = ""
@@ -1219,7 +1356,7 @@ def ler_laudo_pdf(arquivo):
     except Exception as e:
         return "", f"Não consegui abrir este PDF: {e}"
     if len(texto) >= 200:
-        return limpar_identificacao(texto), ""
+        return anonimizar_texto(limpar_identificacao(texto)), ""
     area, ultimo = st.empty(), None
     prompt = ("Transcreva o laudo deste exame, com a data do exame, o nome do exame, os achados e a conclusão, sem resumir nem inventar. "
               "Não transcreva nome, registro, data de nascimento nem outros dados de identificação do paciente.")
@@ -1232,7 +1369,7 @@ def ler_laudo_pdf(arquivo):
                 area.markdown(lido)
             if lido.strip():
                 area.empty()
-                return limpar_identificacao(lido), ""
+                return anonimizar_texto(limpar_identificacao(lido)), ""
         except Exception as e:
             ultimo = e
     area.empty()
@@ -2823,13 +2960,29 @@ if secao == "Pacientes":
     st.caption(f"{ano_sel} · {rod_sel} · {sub_sel} (para trocar, abra o menu no canto superior esquerdo)")
     with st.expander("+ Novo paciente"):
         with st.form("novo_paciente", clear_on_submit=True):
-            nome_n = st.text_input("Identificação (use iniciais)")
+            nome_n = st.text_input("Nome do paciente (é salvo só com as iniciais)")
             if st.form_submit_button("Criar paciente") and nome_n.strip():
+                novo_id = f"p_{int(time.time()*1000)}"
                 dados["pacientes"].append(normalizar_paciente({
-                    "id": f"p_{int(time.time()*1000)}", "ano": ano_sel, "rodizio": rod_sel,
-                    "subrodizio": sub_sel, "identificacao": nome_n.strip(),
+                    "chaves_nome": chaves_do_nome(nome_n, novo_id),
+                    "id": novo_id, "ano": ano_sel, "rodizio": rod_sel,
+                    "subrodizio": sub_sel, "identificacao": abreviar_nome(nome_n),
                 }))
                 salvar_dados(dados); st.rerun()
+
+    antigos = [(p, abreviar_nome(p["identificacao"])) for p in dados["pacientes"] if p["identificacao"] != "Paciente"]
+    antigos = [(p, novo) for p, novo in antigos if novo != p["identificacao"]]
+    if antigos:
+        with st.expander(f"Abreviar nomes já cadastrados ({len(antigos)})"):
+            for p, novo in antigos:
+                st.text(f"{p['identificacao']}  →  {novo}")
+            st.caption("Depois de confirmar, o nome completo não pode ser recuperado.")
+            if st.button("Abreviar todos", key="abreviar_antigos"):
+                for p, novo in antigos:
+                    p["chaves_nome"] = sorted(set(p.get("chaves_nome", [])) | set(chaves_do_nome(p["identificacao"], p["id"])))
+                    p["identificacao"] = novo
+                if salvar_dados(dados):
+                    st.rerun()
 
     mapa = {p["id"]: p for p in dados["pacientes"]
             if (p.get("ano"), p.get("rodizio"), p.get("subrodizio")) == (ano_sel, rod_sel, sub_sel)}
