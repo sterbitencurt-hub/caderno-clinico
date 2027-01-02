@@ -2903,13 +2903,301 @@ def tela_guias_prova(dados):
                        file_name=f"assuntos_{prova.lower()}.csv", mime="text/csv")
 
 
+# ---------------------------------------------------------------- Internato (rodízio de Obstetrícia)
+# data, manhã, tarde, noite (da planilha do rodízio)
+INTERNATO_AGENDA = [
+    ('2027-01-04', 'Ambulatório de Mola (Profa. Adriana Bruno)', '', ''),
+    ('2027-01-05', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-01-06', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-01-07', 'Sessão Clínica 07:00–08:30', 'Ambulatório PNAR (Profa. Licemary Lessa)', ''),
+    ('2027-01-08', 'Enfermaria; visita 10:30–12:00', '', 'Plantão noturno MCO'),
+    ('2027-01-09', 'Pós-plantão (até meio-dia)', '', ''),
+    ('2027-01-10', 'Enfermaria', '', ''),
+    ('2027-01-11', 'Plantão diurno MCO', 'Plantão diurno MCO', ''),
+    ('2027-01-12', 'Enfermaria; visita 10:30–12:00', 'Ambulatório de Habilidades 14:30–18:30', ''),
+    ('2027-01-13', 'Enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dra. Monica Bahia)', ''),
+    ('2027-01-14', 'Sessão Clínica 07:00–08:30; enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dr. Lucas)', ''),
+    ('2027-01-15', '', '', ''),
+    ('2027-01-16', '', '', ''),
+    ('2027-01-17', '', '', ''),
+    ('2027-01-18', 'Ambulatório de Mola (Profa. Adriana Bruno)', '', ''),
+    ('2027-01-19', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-01-20', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-01-21', 'Sessão Clínica 07:00–08:30', 'Ambulatório PNAR (Profa. Licemary Lessa)', ''),
+    ('2027-01-22', 'Enfermaria; visita 10:30–12:00', '', 'Plantão noturno MCO'),
+    ('2027-01-23', 'Pós-plantão (até meio-dia)', '', ''),
+    ('2027-01-24', 'Enfermaria', '', ''),
+    ('2027-01-25', 'Plantão diurno MCO', 'Plantão diurno MCO', ''),
+    ('2027-01-26', 'Enfermaria; visita 10:30–12:00', 'Ambulatório de Habilidades 14:30–18:30', ''),
+    ('2027-01-27', 'Enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dra. Monica Bahia)', ''),
+    ('2027-01-28', 'Sessão Clínica 07:00–08:30; enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dr. Lucas)', ''),
+    ('2027-01-29', '', '', ''),
+    ('2027-01-30', '', '', ''),
+    ('2027-01-31', '', '', ''),
+    ('2027-02-01', 'Ambulatório de Mola (Profa. Adriana Bruno)', '', ''),
+    ('2027-02-02', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-02-03', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-02-04', 'Sessão Clínica 07:00–08:30', 'Ambulatório PNAR (Profa. Licemary Lessa)', ''),
+    ('2027-02-05', 'Enfermaria; visita 10:30–12:00', '', 'Plantão noturno MCO'),
+    ('2027-02-06', 'Pós-plantão (até meio-dia)', '', ''),
+    ('2027-02-07', 'Enfermaria', '', ''),
+    ('2027-02-08', 'Plantão diurno MCO', 'Plantão diurno MCO', ''),
+    ('2027-02-09', 'Enfermaria; visita 10:30–12:00', 'Ambulatório de Habilidades 14:30–18:30', ''),
+    ('2027-02-10', 'Enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dra. Monica Bahia)', ''),
+    ('2027-02-11', 'Sessão Clínica 07:00–08:30; enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dr. Lucas)', ''),
+    ('2027-02-12', '', '', ''),
+    ('2027-02-13', '', '', ''),
+    ('2027-02-14', '', '', ''),
+    ('2027-02-15', 'Ambulatório de Mola (Profa. Adriana Bruno)', '', ''),
+    ('2027-02-16', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-02-17', 'Enfermaria; visita 10:30–12:00', '', ''),
+    ('2027-02-18', 'Sessão Clínica 07:00–08:30', 'Ambulatório PNAR (Profa. Licemary Lessa)', ''),
+    ('2027-02-19', 'Enfermaria; visita 10:30–12:00', '', 'Plantão noturno MCO'),
+    ('2027-02-20', 'Pós-plantão (até meio-dia)', '', ''),
+    ('2027-02-21', 'Enfermaria', '', ''),
+    ('2027-02-22', 'Plantão diurno MCO', 'Plantão diurno MCO', ''),
+    ('2027-02-23', 'Enfermaria; visita 10:30–12:00', 'Ambulatório de Habilidades 14:30–18:30', ''),
+    ('2027-02-24', 'Enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dra. Monica Bahia)', ''),
+    ('2027-02-25', 'Sessão Clínica 07:00–08:30; enfermaria; visita 10:30–12:00', 'Ambulatório PNAR (Dr. Lucas)', ''),
+    ('2027-02-26', '', '', ''),
+    ('2027-02-27', '', '', ''),
+    ('2027-02-28', '', '', ''),
+]
+# id, data, turno, atividade de estudo
+INTERNATO_PLANO = [
+    ('t001', '2027-01-04', 'Tarde', 'Videoaula e resumo: Introdução e diagnóstico de gravidez'),
+    ('t002', '2027-01-04', 'Tarde', 'Questões: Diagnóstico de gravidez'),
+    ('t003', '2027-01-05', 'Tarde', 'Ler resumo: Diagnóstico de gravidez'),
+    ('t051', '2027-01-05', 'Tarde', 'Questões depois de ler o resumo: Diagnóstico de gravidez'),
+    ('t004', '2027-01-05', 'Tarde', 'Videoaula e resumo: Modificações do organismo materno'),
+    ('t005', '2027-01-05', 'Tarde', 'Questões: Modificações do organismo materno'),
+    ('t006', '2027-01-06', 'Tarde', 'Ler resumo: Modificações do organismo materno'),
+    ('t052', '2027-01-06', 'Tarde', 'Questões depois de ler o resumo: Modificações do organismo materno'),
+    ('t007', '2027-01-06', 'Tarde', 'Videoaula e resumo: Pré-natal'),
+    ('t008', '2027-01-06', 'Tarde', 'Questões: Pré-natal'),
+    ('t009', '2027-01-07', 'Noite', 'Ler resumo: Pré-natal'),
+    ('t053', '2027-01-07', 'Noite', 'Questões depois de ler o resumo: Pré-natal'),
+    ('t010', '2027-01-07', 'Noite', 'Videoaula e resumo: Distúrbio ácido-básico'),
+    ('t054', '2027-01-07', 'Noite', 'Questões: Distúrbio ácido-básico'),
+    ('t011', '2027-01-08', 'Tarde', 'Ler resumo: Distúrbio ácido-básico'),
+    ('t055', '2027-01-08', 'Tarde', 'Questões depois de ler o resumo: Distúrbio ácido-básico'),
+    ('t013', '2027-01-08', 'Tarde', 'Videoaula e resumo: Acidose metabólica'),
+    ('t056', '2027-01-08', 'Tarde', 'Questões: Acidose metabólica'),
+    ('t014', '2027-01-09', 'Tarde', 'Ler resumo: Acidose metabólica'),
+    ('t057', '2027-01-09', 'Tarde', 'Questões depois de ler o resumo: Acidose metabólica'),
+    ('t015', '2027-01-09', 'Tarde', 'Videoaula e resumo: Alcalose metabólica'),
+    ('t058', '2027-01-09', 'Tarde', 'Questões: Alcalose metabólica'),
+    ('t016', '2027-01-09', 'Noite', 'Bônus, videoaula e resumo: Aconselhamento genético pré-natal'),
+    ('t059', '2027-01-09', 'Noite', 'Questões: Aconselhamento genético pré-natal'),
+    ('t060', '2027-01-10', 'Tarde', 'Ler resumo: Alcalose metabólica'),
+    ('t061', '2027-01-10', 'Tarde', 'Questões depois de ler o resumo: Alcalose metabólica'),
+    ('t062', '2027-01-10', 'Tarde', 'Ler resumo: Aconselhamento genético pré-natal'),
+    ('t063', '2027-01-10', 'Tarde', 'Questões depois de ler o resumo: Aconselhamento genético pré-natal'),
+    ('t019', '2027-01-10', 'Noite', 'Simulado: OBS 1 e ácido-básico'),
+    ('t020', '2027-01-10', 'Noite', 'Correção do simulado'),
+    ('t021', '2027-01-11', 'Noite', 'Revisão leve: erros da semana 1'),
+    ('t022', '2027-01-12', 'Noite', 'Videoaula e resumo: Estática fetal e trajeto'),
+    ('t023', '2027-01-12', 'Noite', 'Questões: Estática fetal e trajeto'),
+    ('t024', '2027-01-13', 'Noite', 'Ler resumo: Estática fetal e trajeto'),
+    ('t064', '2027-01-13', 'Noite', 'Questões depois de ler o resumo: Estática fetal e trajeto'),
+    ('t025', '2027-01-13', 'Noite', 'Videoaula e resumo: Assistência e fases clínicas do parto'),
+    ('t065', '2027-01-13', 'Noite', 'Questões: Assistência e fases clínicas do parto'),
+    ('t026', '2027-01-14', 'Noite', 'Ler resumo: Assistência e fases clínicas do parto'),
+    ('t066', '2027-01-14', 'Noite', 'Questões depois de ler o resumo: Assistência e fases clínicas do parto'),
+    ('t030', '2027-01-15', 'Manhã', 'Videoaula e resumo: Partograma'),
+    ('t031', '2027-01-15', 'Manhã', 'Questões: Partograma'),
+    ('t032', '2027-01-15', 'Tarde', 'Videoaula e resumo: Indução de parto'),
+    ('t033', '2027-01-15', 'Tarde', 'Questões: Indução de parto'),
+    ('t067', '2027-01-15', 'Noite', 'Revisão leve: erros das questões de partograma e indução'),
+    ('t068', '2027-01-16', 'Manhã', 'Ler resumo: Partograma'),
+    ('t069', '2027-01-16', 'Manhã', 'Questões depois de ler o resumo: Partograma'),
+    ('t070', '2027-01-16', 'Manhã', 'Ler resumo: Indução de parto'),
+    ('t071', '2027-01-16', 'Manhã', 'Questões depois de ler o resumo: Indução de parto'),
+    ('t035', '2027-01-16', 'Tarde', 'Videoaula e resumo: Introdução e trabalho de parto prematuro'),
+    ('t036', '2027-01-16', 'Tarde', 'Questões: Trabalho de parto prematuro'),
+    ('t037', '2027-01-16', 'Tarde', 'Videoaula e resumo: Amniorrexe prematura (bolsa rota)'),
+    ('t072', '2027-01-16', 'Tarde', 'Questões: Amniorrexe prematura (bolsa rota)'),
+    ('t073', '2027-01-17', 'Manhã', 'Ler resumo: Trabalho de parto prematuro'),
+    ('t074', '2027-01-17', 'Manhã', 'Questões depois de ler o resumo: Trabalho de parto prematuro'),
+    ('t075', '2027-01-17', 'Manhã', 'Ler resumo: Amniorrexe prematura (bolsa rota)'),
+    ('t076', '2027-01-17', 'Manhã', 'Questões depois de ler o resumo: Amniorrexe prematura (bolsa rota)'),
+    ('t042', '2027-01-17', 'Tarde', 'Simulado: OBS 1, OBS 2 e ácido-básico'),
+    ('t043', '2027-01-17', 'Tarde', 'Correção do simulado'),
+    ('t028', '2027-01-18', 'Tarde', 'Bônus, videoaula e resumo: Mecanismo de parto'),
+    ('t046', '2027-01-18', 'Tarde', 'Questões: Mecanismo de parto'),
+    ('t029', '2027-01-19', 'Tarde', 'Ler resumo: Mecanismo de parto'),
+    ('t077', '2027-01-19', 'Tarde', 'Questões depois de ler o resumo: Mecanismo de parto'),
+    ('t040', '2027-01-19', 'Tarde', 'Bônus, videoaula e resumo: Estudo do motor'),
+    ('t047', '2027-01-19', 'Tarde', 'Questões: Estudo do motor'),
+    ('t048', '2027-01-20', 'Tarde', 'Ler resumo: Estudo do motor'),
+    ('t078', '2027-01-20', 'Tarde', 'Questões depois de ler o resumo: Estudo do motor'),
+    ('t041', '2027-01-20', 'Tarde', 'Bônus, videoaula e resumo: Cesariana'),
+    ('t049', '2027-01-20', 'Tarde', 'Questões: Cesariana'),
+    ('t050', '2027-01-21', 'Noite', 'Ler resumo: Cesariana'),
+    ('t079', '2027-01-21', 'Noite', 'Questões depois de ler o resumo: Cesariana'),
+]
+INTERNATO_SEM_DATA = [
+    ('x1', 'NEF 2, bônus: Acidose tubular renal'),
+    ('x2', 'NEF 2, bônus: Ateroembolismo e infarto renal'),
+    ('x3', 'NEF 2, bônus: Estenose de artéria renal'),
+    ('x4', 'OBS 1, ácido-básico e OBS 2: aulas exclusivas de atualizações 2026'),
+]
+TURNOS = ["Manhã", "Tarde", "Noite"]
+DIAS_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
+
+
+def tarefas_internato(estado):
+    """Plano do sistema mais o que foi acrescentado, já com as remarcações."""
+    base = [{"id": i, "data": d, "turno": t, "texto": x} for i, d, t, x in INTERNATO_PLANO]
+    base += [{"id": i, "data": "", "turno": "", "texto": x} for i, x in INTERNATO_SEM_DATA]
+    base += [dict(x) for x in estado.get("novas", [])]
+    for x in base:
+        x.update(estado.get("remarcadas", {}).get(x["id"], {}))
+    return sorted(base, key=lambda x: (x["data"] or "9999", TURNOS.index(x["turno"]) if x["turno"] in TURNOS else 3))
+
+
+def marcar_tarefa(dados, tid):
+    feitas = dados["internato"].setdefault("feitas", {})
+    if st.session_state[f"int_{tid}"]:
+        feitas[tid] = hoje().isoformat()
+    else:
+        feitas.pop(tid, None)
+    salvar_dados(dados)
+
+
+def nome_tarefa(x):
+    quando = f"{date.fromisoformat(x['data']):%d/%m} {x['turno'].lower()}" if x["data"] else "sem data"
+    return f"{quando} · {x['texto']}"
+
+
+def relatorio_internato(estado, tarefas, dias, q):
+    """Texto das duas semanas, para copiar ou baixar e enviar para atualizar o plano."""
+    ini, fim = dias[14 * q].isoformat(), dias[14 * q + 13].isoformat()
+    periodo = [x for x in tarefas if (ini <= x["data"] <= fim if x["data"] else q == 0)]
+    feitas = estado.get("feitas", {})
+    return "\n".join(
+        [f"Internato, semanas {2 * q + 1} e {2 * q + 2} ({dias[14 * q]:%d/%m} a {dias[14 * q + 13]:%d/%m})", "", "FEITO:"]
+        + [f"- {nome_tarefa(x)}" for x in periodo if x["id"] in feitas]
+        + ["", "FALTOU:"] + [f"- {nome_tarefa(x)}" for x in periodo if x["id"] not in feitas]
+        + ["", "OBSERVAÇÕES:", estado.get("obs", {}).get(str(q), "")])
+
+
+def baixar_relatorio(estado, tarefas, dias, q, chave):
+    st.download_button(f"Baixar relatório das semanas {2 * q + 1} e {2 * q + 2}",
+                       relatorio_internato(estado, tarefas, dias, q).encode("utf-8-sig"),
+                       file_name=f"relatorio_internato_semanas_{2 * q + 1}_{2 * q + 2}.txt", mime="text/plain",
+                       type="primary", key=chave, on_click="ignore")
+
+
+def tela_internato(dados):
+    estado = dados.setdefault("internato", {})
+    feitas = estado.get("feitas", {})
+    tarefas = tarefas_internato(estado)
+    agenda = {date.fromisoformat(d): (m, t, n) for d, m, t, n in INTERNATO_AGENDA}
+    dias = list(agenda)
+    visao = st.segmented_control("Visão", ["Semana", "Dois meses", "Balanço"], default="Semana",
+                                 key="visao_internato", label_visibility="collapsed") or "Semana"
+
+    if visao == "Semana":
+        atual = min(max((hoje() - dias[0]).days // 7, 0), 7)
+        n = st.selectbox("Semana", range(8), index=atual, key="semana_internato",
+                         format_func=lambda i: f"Semana {i + 1} · {dias[i * 7]:%d/%m} a {dias[i * 7 + 6]:%d/%m}")
+        da_semana = dias[n * 7:n * 7 + 7]
+        planejadas = [x for x in tarefas if x["data"] and date.fromisoformat(x["data"]) in da_semana]
+        st.caption(f"{sum(x['id'] in feitas for x in planejadas)} de {len(planejadas)} atividades de estudo feitas nesta semana"
+                   if planejadas else "Semana ainda sem plano de estudo: aparecem só os horários do rodízio.")
+        for i, dia in enumerate(da_semana):
+            with st.container(border=True):
+                st.markdown(f"**{DIAS_SEMANA[i]}, {dia:%d/%m}**")
+                for turno, rodizio in zip(TURNOS, agenda[dia]):
+                    do_turno = [x for x in planejadas if x["data"] == dia.isoformat() and x["turno"] == turno]
+                    if not rodizio and not do_turno:
+                        continue
+                    st.caption(turno + (f" · {rodizio}" if rodizio else ""))
+                    for x in do_turno:
+                        st.checkbox(x["texto"], value=x["id"] in feitas, key=f"int_{x['id']}",
+                                    on_change=marcar_tarefa, args=(dados, x["id"]))
+        baixar_relatorio(estado, tarefas, dias, n // 2, "baixar_semana")
+        soltas = [x for x in tarefas if not x["data"]]
+        if soltas:
+            with st.expander(f"Sem dia marcado ({sum(x['id'] not in feitas for x in soltas)} pendentes)"):
+                for x in soltas:
+                    st.checkbox(x["texto"], value=x["id"] in feitas, key=f"int_{x['id']}",
+                                on_change=marcar_tarefa, args=(dados, x["id"]))
+
+    elif visao == "Dois meses":
+        linhas = []
+        for i, dia in enumerate(dias):
+            if i % 7 == 0:
+                linhas.append(f'<tr><th colspan="4">Semana {i // 7 + 1}</th></tr>')
+            celulas = ""
+            for turno, rodizio in zip(TURNOS, agenda[dia]):
+                itens = [html.escape(x["texto"]) + (" (feito)" if x["id"] in feitas else "")
+                         for x in tarefas if x["data"] == dia.isoformat() and x["turno"] == turno]
+                partes = ([f"<b>{html.escape(rodizio)}</b>"] if rodizio else []) + itens
+                celulas += f"<td>{'<br>'.join(partes)}</td>"
+            linhas.append(f"<tr><td>{dia:%d/%m}<br><small>{DIAS_SEMANA[i % 7][:3]}</small></td>{celulas}</tr>")
+        st.markdown(
+            "<style>.int{width:100%;border-collapse:collapse;background:#fff;font-size:0.88rem;table-layout:fixed}"
+            ".int th,.int td{border:1px solid #ddd8ce;padding:5px;color:#2b2a27;vertical-align:top;overflow-wrap:anywhere}"
+            ".int th{background:#e4dfd5;text-align:left}.int th:first-child{width:3.6rem}"
+            "@media(max-width:640px){.int{font-size:0.68rem}.int th,.int td{padding:3px}.int th:first-child{width:2.6rem}}</style>"
+            '<table class="int"><thead><tr><th>Data</th><th>Manhã</th><th>Tarde</th><th>Noite</th></tr></thead>'
+            f"<tbody>{''.join(linhas)}</tbody></table>", unsafe_allow_html=True)
+
+    else:
+        q = st.selectbox("Quinzena", range(4), key="quinzena",
+                         format_func=lambda i: f"Semanas {2 * i + 1} e {2 * i + 2} · {dias[14 * i]:%d/%m} a {dias[14 * i + 13]:%d/%m}")
+        ini, fim = dias[14 * q].isoformat(), dias[14 * q + 13].isoformat()
+        periodo = [x for x in tarefas if (ini <= x["data"] <= fim if x["data"] else q == 0)]
+        prontas = sum(x["id"] in feitas for x in periodo)
+        st.markdown(f"**{prontas} feitas · {len(periodo) - prontas} faltando**")
+        obs = st.text_area("O que consegui, o que não consegui e por quê", value=estado.get("obs", {}).get(str(q), ""),
+                           key=f"obs_{q}")
+        if st.button("Salvar observações", key="salvar_obs"):
+            estado.setdefault("obs", {})[str(q)] = obs.strip()
+            if salvar_dados(dados):
+                st.success("Salvo.")
+        baixar_relatorio(estado, tarefas, dias, q, "baixar_balanco")
+        with st.expander("Ver e copiar o relatório"):
+            st.caption("Use o botão de copiar no canto do quadro.")
+            st.code(relatorio_internato(estado, tarefas, dias, q), language=None)
+
+        with st.expander("Remarcar uma atividade"):
+            opcoes = {x["id"]: nome_tarefa(x) for x in tarefas if x["id"] not in feitas}
+            alvo = st.selectbox("Atividade", list(opcoes), index=None, format_func=opcoes.get,
+                                placeholder="Escolha a atividade", key="remarcar_qual")
+            c1, c2 = st.columns(2)
+            nova_data = c1.date_input("Novo dia", value=min(max(hoje(), dias[0]), dias[-1]), min_value=dias[0],
+                                      max_value=dias[-1], format="DD/MM/YYYY", key="remarcar_dia")
+            novo_turno = c2.selectbox("Turno", TURNOS, index=2, key="remarcar_turno")
+            if st.button("Remarcar", key="remarcar_ok", disabled=not alvo):
+                estado.setdefault("remarcadas", {})[alvo] = {"data": nova_data.isoformat(), "turno": novo_turno}
+                if salvar_dados(dados):
+                    st.rerun()
+        with st.expander("Acrescentar uma atividade"):
+            with st.form("nova_tarefa", clear_on_submit=True):
+                texto = st.text_input("Atividade")
+                c1, c2 = st.columns(2)
+                dia_n = c1.date_input("Dia", value=min(max(hoje(), dias[0]), dias[-1]), min_value=dias[0],
+                                      max_value=dias[-1], format="DD/MM/YYYY")
+                turno_n = c2.selectbox("Turno", TURNOS, index=2)
+                if st.form_submit_button("Acrescentar") and texto.strip():
+                    estado.setdefault("novas", []).append({"id": f"n{int(time.time() * 1000)}", "data": dia_n.isoformat(),
+                                                           "turno": turno_n, "texto": texto.strip()})
+                    if salvar_dados(dados):
+                        st.rerun()
+
+
 def tela_caderno(dados):
-    parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma", "Cronograma anual", "Temas de prova"], default="Questões erradas",
+    parte = st.segmented_control("Parte", ["Questões erradas", "Meu cronograma", "Cronograma anual", "Temas de prova", "Internato"], default="Questões erradas",
                                  key="parte_caderno", label_visibility="collapsed")
     if parte == "Meu cronograma":
         tela_cronograma(dados)
     elif parte == "Cronograma anual":
         tela_anual(dados)
+    elif parte == "Internato":
+        tela_internato(dados)
     elif parte == "Temas de prova":
         tela_guias_prova(dados)
     else:
