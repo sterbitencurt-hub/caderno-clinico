@@ -3095,6 +3095,7 @@ def tela_internato(dados):
     tarefas = tarefas_internato(estado)
     agenda = {date.fromisoformat(d): (m, t, n) for d, m, t, n in INTERNATO_AGENDA}
     dias = list(agenda)
+    st.caption("Plano versão 3 (02/01/2027): questões no dia da aula e de novo depois de ler o resumo.")
     visao = st.segmented_control("Visão", ["Semana", "Dois meses", "Balanço"], default="Semana",
                                  key="visao_internato", label_visibility="collapsed") or "Semana"
 
